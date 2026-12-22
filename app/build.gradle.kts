@@ -163,7 +163,7 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.mihon.upscale"
+        applicationId = "app.mihon.upscale.panel"
 
         versionCode = 60
         versionName = "1.3.24"
