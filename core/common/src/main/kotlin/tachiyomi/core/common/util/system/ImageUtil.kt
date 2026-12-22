@@ -27,6 +27,7 @@ import eu.kanade.tachiyomi.util.system.GLUtil
 import logcat.LogPriority
 import okio.Buffer
 import okio.BufferedSource
+import tachiyomi.core.common.util.system.panel.GrayImage
 import java.io.InputStream
 import java.util.Locale
 import kotlin.math.abs
@@ -371,6 +372,68 @@ object ImageUtil {
         val splitWidth: Int,
     ) {
         val bottomOffset = topOffset + splitHeight
+    }
+
+    /**
+     * Decodes [imageSource] (not consumed, uses peek()) to a luminance image, longest side <= [maxSide].
+     * The whole image, margins included: the reader's border cropping is decided per displayed copy
+     * of a page, so regions found here are located on the whole page and mapped when zoomed to.
+     */
+    fun decodeGrayForAnalysis(
+        imageSource: BufferedSource,
+        maxSide: Int = 1024,
+    ): GrayImage? {
+        return try {
+            ImageDecoder.open(imageSource.peek().inputStream()).use { decoder ->
+                if (decoder.isHdr) return@use null
+                val res = decoder.decodeNext()
+                res.use {
+                    val fullW = res.width
+                    val fullH = res.height
+                    val buf = res.image
+                    buf.rewind()
+                    val rgba = ByteArray(buf.remaining())
+                    buf.get(rgba)
+                    if (fullW <= 0 || fullH <= 0 || rgba.size < fullW * fullH * 4) return@use null
+
+                    val limit = max(maxSide, 1)
+                    val step = max(1, (max(fullW, fullH) + limit - 1) / limit)
+                    val outW = (fullW + step - 1) / step
+                    val outH = (fullH + step - 1) / step
+                    val out = ByteArray(outW * outH)
+                    for (oy in 0 until outH) {
+                        val y0 = oy * step
+                        val y1 = min(y0 + step, fullH)
+                        for (ox in 0 until outW) {
+                            val x0 = ox * step
+                            val x1 = min(x0 + step, fullW)
+                            var sum = 0
+                            var count = 0
+                            for (y in y0 until y1) {
+                                var i = (y * fullW + x0) * 4
+                                for (x in x0 until x1) {
+                                    val r = rgba[i].toInt() and 0xFF
+                                    val g = rgba[i + 1].toInt() and 0xFF
+                                    val b = rgba[i + 2].toInt() and 0xFF
+                                    val a = rgba[i + 3].toInt() and 0xFF
+                                    sum += if (a < 128) 255 else (r * 299 + g * 587 + b * 114) / 1000
+                                    count++
+                                    i += 4
+                                }
+                            }
+                            out[oy * outW + ox] = (if (count > 0) sum / count else 255).toByte()
+                        }
+                    }
+                    GrayImage(outW, outH, out)
+                }
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "decodeGrayForAnalysis failed" }
+            null
+        } catch (e: OutOfMemoryError) {
+            logcat(LogPriority.WARN, e) { "decodeGrayForAnalysis out of memory" }
+            null
+        }
     }
 
     /**
