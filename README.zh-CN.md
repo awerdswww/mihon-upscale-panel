@@ -1,143 +1,85 @@
-# Mihon_img_upscale
-
-## 本地漫画浏览
-
-进入「浏览 → 文件」，以宫格浏览任意层级的漫画目录。在页面右上角或「设置 → 浏览 → 文件浏览设置」中选择漫画根目录；不设置时使用当前存储目录下的 `local`（新安装的默认路径为 `Mihon Upscale/local`）。漫画目录与下载、备份目录独立，切换目录不会移动文件，原有书架条目仍可使用。
-
-- 文件夹优先，名称按自然顺序排列；子目录第一格为「返回上级」，也可点击路径导航返回任意上级。
-- 点击图片会把同目录内的可见图片整合为一本漫画，并从所选图片开始阅读；「作为漫画阅读」可继续此前进度。页序不受搜索或展示排序影响。
-- 支持图片目录、CSTR、ZIP/CBZ、RAR/CBR、7Z/CB7、TAR/CBT 和图片型 EPUB；过滤隐藏项、元数据与不支持的文件。当前阅读器没有 PDF 和纯文字 EPUB 加载器。
-- 图片、压缩包、EPUB 和有封面的文件夹均显示按需生成的缩略图。文件浏览封面缓存上限为 4 GiB，已打开书籍的封面另行保留。
-- 默认宫格随屏幕宽度调整，可手动选择 2–6 列、切换最近修改排序、关闭缩略图，或搜索当前目录。长按漫画可加入书架或查看详情，长按文件夹可收藏位置。
-
-本地书籍以文件 URI 保存身份，切换根目录后仍指向原文件。若文件被移动或系统撤销目录访问权限，需要重新选择目录；移动后的文件需要从新位置重新打开。
-
-在「文件浏览设置」中可以分别设置一条 WebDAV 连接和一条 SMB 2/3 连接。填写服务器地址和对应的账号后，选择「测试并保存」，再回到「浏览 → 文件」切换「本机」「WebDAV」或「SMB」。这些账号与云同步独立。远程图片目录按页加载，CSTR、ZIP/CBZ、图片型 EPUB 和未压缩的 TAR/CBT 按需读取。WebDAV 不支持 HTTP 字节范围请求时，ZIP/CBZ、图片型 EPUB 和 TAR/CBT 阅读会回退到临时下载。RAR/CBR 和 7Z/CB7 打开时下载到临时缓存。
-
-「浏览 → 图源 → 本地图源」使用 Mihon 的作品目录结构。将章节放入存储目录下的 `local/作品名/`，即可在该图源中浏览作品和章节。
+# Mihon Upscale Panel
 
 [English](README.md) | 简体中文
 
-基于 [Mihon](https://github.com/mihonapp/mihon) 的漫画阅读器，集成 AI 图像增强、Vulkan GPU 加速、Qualcomm / MediaTek NPU 处理和书本翻页效果。
+基于 [Mihon Upscale](https://github.com/HaoweiLi97/mihon_img_upscale)（带 AI 图像增强的 [Mihon](https://github.com/mihonapp/mihon) 分支）的个人修改版，为在小屏手机上看漫画而做，在 Mihon Upscale 之上多了三样东西：
 
-[下载最新版](https://github.com/HaoweiLi97/mihon_img_upscale/releases/latest) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/HaoweiLi97/mihon_img_upscale/issues)
+- **逐格阅读**：把一页切成格子，一格一格放大着看。
+- **云端备份与自动同步**：备份文件放在 WebDAV 或 OneDrive 上，书架和阅读进度在设备之间自动流转。
+- **按名字列出缺失的扩展**：恢复备份后直接告诉你少了哪些扩展并能一键安装，不再显示一串图源数字。
 
-<p align="center">
-  <img width="350" alt="Mihon AI 图像增强预览" src="https://github.com/user-attachments/assets/c5d68b57-d93d-4a6e-b426-b8624ebcc5e8">
-</p>
+Mihon Upscale 原有的功能都保留着：GPU 或 NPU 上的 AI 图像增强、书本翻页、墨水滤镜、章节同步到 WebDAV 或 OneDrive、浏览本机和远程文件。这些请看[上游的说明](https://github.com/HaoweiLi97/mihon_img_upscale)。
 
-## 安装
+应用名为 **Mihon Upscale Panel**（包名 `app.mihon.upscale.panel`），与 Mihon、Mihon Upscale 并存安装，需要 Android 8.0 或更高版本。这里不提供现成的安装包，请自行编译。
 
-需要 **Android 8.0 或更高版本**。从本仓库的 [Releases](https://github.com/HaoweiLi97/mihon_img_upscale/releases) 下载安装包：
+## 逐格阅读
 
-| 安装包 | 适用设备 |
+设置在阅读器的设置面板「阅读模式」页，以及「设置 → 阅读器」里。
+
+| 设置 | 作用 |
 | :--- | :--- |
-| `app-arm64-v8a-release.apk` | 大多数现代手机和平板；使用 NPU 时请选择此版本 |
-| `app-armeabi-v7a-release.apk` | 旧款 32 位 ARM 设备 |
-| `app-x86-release.apk` | 32 位 x86 设备或模拟器 |
-| `app-x86_64-release.apk` | 64 位 x86 设备或模拟器 |
-| `app-universal-release.apk` | 包含所有架构，不确定时可选，体积较大 |
+| 逐格导航 | 翻页前先依次放大到识别出的每个分格 |
+| 遮住当前分格以外的区域 | 用阅读器背景色填充当前放大分格之外的内容 |
+| 分格阅读方向 | 从左到右、从右到左或跟随翻页方向，不必和阅读模式一致 |
+| 四格漫画 | 按列阅读，先读完一列再读下一列；插画页、普通漫画页和文字页不受影响 |
+| 横条和大格分段放大 | 宽到放不大的格子分成两段或更多逐步显示 |
 
-从 **1.3.17-beta.4** 起，本分支以独立应用 **Mihon Upscale**（`app.mihon.upscale`）安装，并使用新的专属发布密钥，可以与原版 Mihon 及之前使用 `app.mihon` 的分支版本同时安装。
+页面下方有个小标签，显示这一页共有几格、当前在第几格。四格旁边窄窄的一列（通常是作者的话）排在格子之后读。分格是按显示出来的页面识别的，裁掉白边或换成增强后的图片之后位置依然正确。
 
-首次安装新包名时，数据不会自动迁移。请先在旧应用导出备份，再到 Mihon Upscale 恢复书架及备份支持的设置，并重新选择适当的存储目录；确认数据恢复正常后再处理旧应用。后续 Mihon Upscale 版本将沿用新的签名证书，可以覆盖升级。
+逐格阅读只在经典的分页阅读器里有。请关掉「使用高质量渲染器」，那个阅读器没有逐格导航。
 
-**1.3.17 正式版**汇总本轮 beta 的最终改动。已安装 1.3.17-beta.4 的用户可直接覆盖升级，包名、签名和数据目录保持一致。
+## 云端备份与自动同步
 
-发布维护说明：[签名配置与密钥备份](docs/release-signing.md)。
+「设置 → 数据和存储 → 云端备份」把应用的备份文件（`.tachibk`）放到「设置 → 远程同步」里保存的 WebDAV 或 OneDrive 连接的一个目录里。那里只放备份文件，不放漫画。这个页面可以列出备份、还原或删除某一份、立即上传一份，并显示上次上传的时间。本应用自己做的备份保留最近 10 份。
 
-## 云盘同步
+它和 Mihon Upscale 原有的「远程同步」是两回事：那个存的是章节文件，而且只针对选定的分类。
 
-在「设置 → 远端同步 → 存储服务」选择 OneDrive 或 WebDAV，再连接账号并选择同步目标位置。两种服务分别记住自己的目标目录。连接 OneDrive 时，在浏览器中登录 Microsoft 并授权即可。详见 [OneDrive 配置说明](docs/onedrive-sync.md)。
+**自动同步**（默认关闭）让使用同一个云端目录的设备保持相同的书架和阅读进度：
 
-- 云盘同步保存章节文件。选择书架分类后，会自动下载并上传该分类中的章节。也可以从漫画或章节手动同步。所选分类之外的普通下载保留在本机。
-- 换机时，先恢复 Mihon 备份以带回书架、分类和阅读进度，再安装相应图源扩展，并连接同一云盘账号和目标目录以使用章节文件。
-- 新上传的章节按「分类/作品」存放。同一分类里的作品目录发生重名时，应用为后上传的作品加上稳定后缀。删除云端作品时，应用只删除能与上传记录核对内容和版本的文件。已替换的文件和无法核验的旧文件会保留。
+- 离开阅读器（返回、回桌面、切到别的应用或熄屏）时上传一份备份；书架有变动后约 45 秒也会上传。
+- 应用打开或回到前台时检查云端，之后放在前台期间每 2 分钟检查一次，把其他设备上传的备份合并进来。
+- 合并不会让进度倒退：读过的章节保持已读，页码取更靠后的，所以分开用过一段时间的设备按任何顺序都能对上。
+- 只合并书架条目、分类和进度。应用设置各设备各自保留；在一台设备上删书或把章节标成未读，不会传到其他设备。
 
-## 图像增强
+新设备上先在同一个列表里手动还原一次最新的备份，勾上应用设置和扩展仓库列表，之后的同步交给自动同步。
 
-在阅读器设置中开启「图像增强」，选择处理后端、模型和放大倍数。可以分别设置处理前的分辨率上限、跳过增强的分辨率上限，以及预加载范围。
+目前只用 WebDAV 测过。OneDrive 的代码写了，但没有账号，没有实际跑过。
 
-- 优先处理当前可见页面，再处理附近的预加载页面。
-- 增强结果保存到本地缓存，避免重复计算；墨水滤镜配置也会区分缓存。
-- 显示排队、准备增强模型、增强进度、即将完成和已完成状态。
-- 保留原图，在 NPU 准备或推理失败时继续显示原图。
+## 缺失的扩展
 
-### 处理后端
+备份里记着每个图源的名字和语言。「设置 → 数据和存储 → 缺失的扩展」、还原完成通知上的按钮，以及图源未安装的漫画详情页上的警告，都会打开一个列表，按扩展分组列出书架需要而本机没有的扩展，可以逐个安装或全部安装。漫画详情页原来显示图源数字的地方，现在显示图源的名字。
 
-| 后端 | 说明 |
-| :--- | :--- |
-| **Vulkan GPU** | 支持下表中的完整模型列表，精度可选 FP16、FP32 或 BF16 |
-| **Qualcomm NPU** | 通过 QNN / HTP 运行 FP16 模型，当前打包运行时覆盖 HTP v69、v73、v75、v79、v81 |
-| **MediaTek NPU** | Android 12+ 的 ARM64 联发科设备，通过 LiteRT / NeuroPilot 运行 FP16 模型 |
+这个修改版写出的备份里，每个图源多一个字段（语言）。其他版本的 Mihon 会忽略它，照常读取；它们的备份在这里也照常读取。
 
-NPU 模型首次使用时在设备上准备，设置中会显示准备状态，并提供失败重试。准备后的模型缓存在应用私有目录，重启应用后可继续复用；清理增强图片缓存不会删除这些模型缓存。
+## 编译
 
-NPU 选项只提供兼容的模型和倍数，当前不打包 INT8 / W8A16 模型。选择 NPU 后不会自动切换到 CPU 或 Vulkan；需要 GPU 处理时请手动选择 Vulkan。
-
-联发科 NPU 路径尚未在对应硬件上完成实测，实际可用性取决于设备和系统驱动。Qualcomm 的架构支持也不代表所有设备、固件和模型组合均已验证。
-
-### 增强模型
-
-下表为 Vulkan 后端的模型支持范围；NPU 可用范围见下一节。
-
-| 模型 | 倍数 | 作者 / 项目 |
-| :--- | :---: | :--- |
-| Real-CUGAN SE | 2x / 3x / 4x | [Bilibili AI Lab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) |
-| Real-CUGAN Pro | 2x / 3x | [Bilibili AI Lab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) |
-| Real-CUGAN Nose | 2x | [Bilibili AI Lab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN) |
-| Real-ESRGAN animevideov3 | 2x / 3x / 4x | [Xintao Wang 等](https://github.com/xinntao/Real-ESRGAN) |
-| Real-ESRGAN general-x4v3 Photo | 2x | [Xintao Wang 等](https://github.com/xinntao/Real-ESRGAN) |
-| Waifu2x / Waifu2x Fast | 2x | [nagadomi](https://github.com/nagadomi/waifu2x) |
-| W2xEX Universal Fast / Omni Mini V2 / Photo Small | 2x | AaronFeng753 · [模型文件](https://huggingface.co/randomblock1/W2xEX-ESRGAN) |
-| AnimeJaNai v2 UltraCompact | 2x | the-database · [OpenModelDB](https://openmodeldb.info/models/2x-AnimeJaNai-v2-UltraCompact) |
-| sudo UltraCompact | 2x | sudo rm -rf / --no-preserve-root#8353 · [OpenModelDB](https://openmodeldb.info/models/2x-sudo-UltraCompact) |
-| SPAN NomosUni Photo | 2x | Philip Hofmann · [OpenModelDB](https://openmodeldb.info/models/2x-NomosUni-span-multijpg-ldl) |
-
-### NPU 模型范围
-
-Qualcomm 和 MediaTek 后端均使用以下 15 个 FP16 模型变体：
-
-| 模型 | 倍数 | 变体 |
-| :--- | :---: | :--- |
-| Real-ESRGAN animevideov3 | 2x | 标准 |
-| Real-ESRGAN general-x4v3 Photo | 2x | 标准 |
-| Real-CUGAN SE | 2x | 无降噪、降噪 1 / 2 / 3、保守模式 |
-| Real-CUGAN Pro | 2x / 3x | 无降噪、降噪 3、保守模式 |
-| W2xEX Photo Small | 2x | 标准 |
-| SPAN NomosUni Photo | 2x | 标准 |
-
-## 阅读器功能
-
-保留 Mihon 的书库、分类、追踪、备份、本地阅读和条漫阅读等功能，并提供书本翻页、图像增强和墨水滤镜。
-
-## 本地构建
-
-项目使用 Gradle Wrapper。Android SDK 路径通过忽略提交的 `local.properties` 配置；ncnn 默认使用仓库中的 `third_party/ncnn-20260113-android-vulkan`。
+需要 JDK 17 或更高版本、Android SDK（路径写在 `local.properties` 里），以及 Gradle 要求的 NDK 和 CMake。
 
 ```sh
-# 正式版
 ./gradlew assembleRelease
-
-# GitHub 发布配置，可按需关闭遥测
-./gradlew assembleRelease -Pdist=github -Pinclude-telemetry=false
 ```
 
-NPU 模型需要额外准备，模型二进制和本机 SDK 配置不提交到 Git：
+安装包在 `app/build/outputs/apk/release/`，大多数手机用 `app-arm64-v8a-release.apk`。正式版用仓库根目录 `keystore.properties` 里描述的密钥签名（可以从 `keystore.properties.example` 复制一份来写）；没有这个文件时用的是调试密钥。不同密钥签名的包不能互相覆盖安装，所以第一次用哪把密钥就一直用它。加上 `-Pinclude-telemetry=false` 可以不带遥测。NPU 后端需要额外准备模型，见上游说明。
 
-- **Qualcomm**：配置匹配的 QAIRT SDK 和 15 个 FP16 DLC；在设备上生成并缓存 context，详见 [QNN 模型流程](tools/qnn/README.md)。
-- **MediaTek**：导出并配置 15 个 FP16 TFLite 模型，详见 [联发科 NPU 构建与兼容性说明](docs/mediatek-npu.md)。
-- **对比工具**：[NPU context 准备与推理基准](tools/npu-context-benchmark/README.md)。
+## 许可证与模型
 
-## 致谢与许可证
-
-感谢 Mihon、Tachiyomi、ncnn，以及各图像增强模型的作者和贡献者。模型及第三方组件遵循各自的许可证和署名要求。
-
-本项目基于 [Apache License 2.0](LICENSE) 发布，保留上游版权声明：
+代码基于 [Apache License 2.0](LICENSE) 发布，与 Mihon 相同，并保留上游版权声明：
 
 ```text
 Copyright © 2015 Javier Tomás
 Copyright © 2024 Mihon Open Source Project
 ```
+
+图像增强模型遵循各自作者的许可证：
+
+| 模型 | 许可证 |
+| :--- | :--- |
+| AnimeJaNai v2 UltraCompact、sudo UltraCompact | CC BY-NC-SA 4.0，仅限非商业用途，见文件旁的 `ATTRIBUTION.txt` |
+| SPAN NomosUni Photo | CC BY 4.0，见文件旁的 `ATTRIBUTION.txt` |
+| Real-ESRGAN | BSD-3-Clause，[xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) |
+| Anime4K | MIT，[bloc97/Anime4K](https://github.com/bloc97/Anime4K) |
+| Real-CUGAN、Waifu2x、W2xEX | 见各自的项目页面：[Bilibili AI Lab](https://github.com/bilibili/ailab/tree/main/Real-CUGAN)、[nagadomi/waifu2x](https://github.com/nagadomi/waifu2x)、[W2xEX 模型](https://huggingface.co/randomblock1/W2xEX-ESRGAN)。其中有些没有写明模型的许可证。 |
+
+这是个人用途的非商业构建。要把模型用于其他用途，请先查看它的条款。
 
 项目不提供漫画内容，与第三方内容提供者没有关联。
