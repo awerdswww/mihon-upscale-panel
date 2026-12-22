@@ -236,6 +236,7 @@ class NotificationReceiver : BroadcastReceiver() {
 
         private const val EXTRA_URI = "$ID.$NAME.URI"
         private const val EXTRA_NOTIFICATION_ID = "$ID.$NAME.NOTIFICATION_ID"
+        private const val ID_MISSING_EXTENSIONS = 605
         private const val EXTRA_GROUP_ID = "$ID.$NAME.EXTRA_GROUP_ID"
         private const val EXTRA_MANGA_ID = "$ID.$NAME.EXTRA_MANGA_ID"
         private const val EXTRA_CHAPTER_URL = "$ID.$NAME.EXTRA_CHAPTER_URL"
@@ -553,6 +554,25 @@ class NotificationReceiver : BroadcastReceiver() {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
             }
             return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+
+        /**
+         * Returns [PendingIntent] that opens the screen listing the extensions the library needs and doesn't have.
+         *
+         * @param context context of application
+         * @return [PendingIntent]
+         */
+        internal fun missingExtensionsPendingActivity(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java)
+                .setAction(Constants.SHOW_MISSING_EXTENSIONS)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("notificationId", Notifications.ID_RESTORE_COMPLETE)
+            return PendingIntent.getActivity(
+                context,
+                ID_MISSING_EXTENSIONS,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         /**

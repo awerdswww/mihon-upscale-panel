@@ -55,7 +55,18 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 
-class CloudSyncDestinationScreen : Screen() {
+class CloudSyncDestinationScreen(
+    private val target: Target = Target.LibrarySync,
+) : Screen() {
+
+    /** What the chosen directory is for. */
+    enum class Target {
+        /** Syncing manga of the library, saved under remote sync. */
+        LibrarySync,
+
+        /** Keeping backup files. */
+        Backup,
+    }
 
     @Composable
     override fun Content() {
@@ -63,6 +74,7 @@ class CloudSyncDestinationScreen : Screen() {
         val context = LocalContext.current
         val graph = context.appGraph
         val downloadPreferences = graph.downloadPreferences
+        val backupPreferences = graph.backupPreferences
 
         val storage by downloadPreferences.cloudSyncStorage().collectAsState()
         val enabled by downloadPreferences.cloudSyncEnabled().collectAsState()
@@ -70,7 +82,12 @@ class CloudSyncDestinationScreen : Screen() {
         val username by downloadPreferences.cloudSyncUsername().collectAsState()
         val password by downloadPreferences.cloudSyncPassword().collectAsState()
         val driveId by downloadPreferences.cloudSyncOneDriveId().collectAsState()
-        val savedDestination by key(storage) { downloadPreferences.cloudSyncDestination(storage).collectAsState() }
+        val savedDestination by key(storage, target) {
+            when (target) {
+                Target.LibrarySync -> downloadPreferences.cloudSyncDestination(storage).collectAsState()
+                Target.Backup -> backupPreferences.backupCloudDirectory.collectAsState()
+            }
+        }
         val config = when (storage) {
             CloudSyncStorage.WebDav -> WebDavConfig(url, username, password).takeIf { enabled && it.isValid }
             CloudSyncStorage.OneDrive -> driveId.takeIf(String::isNotBlank)?.let(::OneDriveConfig)
@@ -117,14 +134,16 @@ class CloudSyncDestinationScreen : Screen() {
                             TextButton(
                                 enabled = selectedPath in childrenByPath,
                                 onClick = {
-                                    if (downloadPreferences.cloudSyncStorage().get() == storage &&
+                                    val path = normalizePath(selectedPath)
+                                    // The connection may have changed while the directory was chosen
+                                    val connectionKept = downloadPreferences.cloudSyncStorage().get() == storage &&
                                         downloadPreferences.cloudStorageConfig(storage) == config
-                                    ) {
-                                        downloadPreferences.cloudSyncDestination(
-                                            storage,
-                                        ).set(normalizePath(selectedPath))
-                                        navigator.pop()
+                                    when {
+                                        !connectionKept -> Unit
+                                        target == Target.Backup -> backupPreferences.backupCloudDirectory.set(path)
+                                        else -> downloadPreferences.cloudSyncDestination(storage).set(path)
                                     }
+                                    if (connectionKept) navigator.pop()
                                 },
                             ) {
                                 Text(text = stringResource(MR.strings.action_select))

@@ -17,6 +17,7 @@ import org.json.JSONObject
 import tachiyomi.core.common.util.lang.withIOContext
 import java.io.DataInputStream
 import java.io.InputStream
+import java.time.Instant
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.seconds
 
@@ -117,6 +118,32 @@ internal class OneDriveStorage(
         require(normalizePath(directory) != "/")
         val item = lookup(itemUrl(directory)) ?: return@withIOContext
         check(item.isLocalFolder()) { "The OneDrive item is not a folder in your drive" }
+        deleteItem(item)
+    }
+
+    override suspend fun listFiles(directory: String): List<CloudSyncFile>? = withIOContext {
+        val files = mutableListOf<CloudSyncFile>()
+        check(
+            visitChildren(directory) { item ->
+                if (item.isLocalFile()) {
+                    files += CloudSyncFile(
+                        name = item.optString("name"),
+                        size = item.fileSize(),
+                        lastModified = item.optString("lastModifiedDateTime")
+                            .takeIf(String::isNotBlank)
+                            ?.let { text -> runCatching { Instant.parse(text).toEpochMilli() }.getOrNull() },
+                    )
+                }
+                true
+            },
+        ) { "OneDrive folder was not found" }
+        files.sortedBy { it.name }
+    }
+
+    override suspend fun removeFile(directory: String, fileName: String) = withIOContext {
+        requirePathSegment(fileName)
+        val item = lookup(itemUrl(directory, fileName)) ?: return@withIOContext
+        check(item.isLocalFile()) { "The OneDrive item is not a file in your drive" }
         deleteItem(item)
     }
 

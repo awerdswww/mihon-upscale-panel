@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.hippo.unifile.UniFile
 import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.data.backup.BackupCloudWorker
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -51,6 +52,9 @@ class BackupCreateWorker(private val context: Context, workerParams: WorkerParam
         graph.inject(this)
 
         val isAutoBackup = inputData.getBoolean(IS_AUTO_BACKUP_KEY, true)
+        // One started from the cloud backup screen is automatic in every way but that it reports its result
+        val backupNow = inputData.getBoolean(BACKUP_NOW_KEY, false)
+        val notify = !isAutoBackup || backupNow
 
         if (isAutoBackup && BackupRestoreWorker.isRunning(context.workManager)) return Result.retry()
 
@@ -68,13 +72,17 @@ class BackupCreateWorker(private val context: Context, workerParams: WorkerParam
                 withContext(Dispatchers.IO) {
                     backupCreatorFactory.create(isAutoBackup = isAutoBackup).backup(uri, options)
                 }
-            if (!isAutoBackup) {
+            if (notify) {
                 notifier.showBackupComplete(UniFile.fromUri(context, location.toUri())!!)
             }
-            Result.success()
+            // One started from the cloud backup screen is uploaded by the worker chained after it
+            if (isAutoBackup && !backupNow && graph.backupPreferences.backupCloudSync.get()) {
+                BackupCloudWorker.enqueueAuto(context, location.toUri())
+            }
+            Result.success(workDataOf(OUT_FILE_URI_KEY to location))
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
-            if (!isAutoBackup) notifier.showBackupError(e.message)
+            if (notify) notifier.showBackupError(e.message)
             Result.failure()
         } finally {
             context.cancelNotification(Notifications.ID_BACKUP_PROGRESS)
@@ -126,6 +134,22 @@ class BackupCreateWorker(private val context: Context, workerParams: WorkerParam
             } else {
                 context.workManager.cancelUniqueWork(TAG_AUTO)
             }
+
+            // Set up again at every start, so this catches up on a backup an earlier upload left behind
+            if (backupPreferences.backupCloudSync.get()) {
+                BackupCloudWorker.enqueueAuto(context)
+            }
+        }
+
+        /**
+         * Makes an automatic backup now, without reporting anything. One asked for while another is
+         * still being made runs after it instead of replacing it, so nothing read in between is lost.
+         */
+        fun enqueueAutomatic(context: Context) {
+            val request = OneTimeWorkRequestBuilder<BackupCreateWorker>()
+                .setInputData(workDataOf(IS_AUTO_BACKUP_KEY to true))
+                .build()
+            context.workManager.enqueueUniqueWork(TAG_ON_DEMAND, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
 
         fun startNow(context: Context, uri: Uri, options: BackupOptions) {
@@ -145,7 +169,10 @@ class BackupCreateWorker(private val context: Context, workerParams: WorkerParam
 
 private const val TAG_AUTO = "BackupCreator"
 private const val TAG_MANUAL = "$TAG_AUTO:manual"
+private const val TAG_ON_DEMAND = "$TAG_AUTO:onDemand"
 
-private const val IS_AUTO_BACKUP_KEY = "is_auto_backup" // Boolean
+internal const val IS_AUTO_BACKUP_KEY = "is_auto_backup" // Boolean
+internal const val BACKUP_NOW_KEY = "backup_now" // Boolean
+private const val OUT_FILE_URI_KEY = "out_file_uri" // String
 private const val LOCATION_URI_KEY = "location_uri" // String
 private const val OPTIONS_KEY = "options" // BooleanArray

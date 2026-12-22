@@ -1337,4 +1337,39 @@
     <string name="cloud_sync_upload_conflict_skip">Skip upload</string>
     <string name="cloud_sync_upload_conflict_overwrite">Replace with the new upload</string>
     <string name="cloud_sync_upload_conflict_unverified">The existing cloud file could not be verified as a copy of this chapter.</string>
+
+    <!-- Cloud backup -->
+    <string name="backup_cloud">Cloud backup</string>
+    <string name="backup_cloud_summary_on">Automatic backups are uploaded to %s</string>
+    <string name="backup_cloud_summary_off">Automatic upload is off (%s)</string>
+    <string name="backup_cloud_not_configured">The backup file can be kept on the cloud storage saved under remote sync. Set one up first.</string>
+    <string name="backup_cloud_setup">Set up cloud storage</string>
+    <string name="backup_cloud_directory">Remote directory</string>
+    <string name="backup_cloud_auto">Automatic sync</string>
+    <string name="backup_cloud_auto_summary">Uploads a backup when you leave the reader (back, another app or the screen turning off), shortly after the library changes, and after every automatic backup; the newest 10 are kept</string>
+    <string name="backup_cloud_auto_restore">Merge from the cloud automatically</string>
+    <string name="backup_cloud_auto_restore_summary">When the app opens, and every 2 minutes while it is open, the library and reading progress that other devices uploaded are merged. Progress that is newer on this device is kept, and the settings stay each device's own.</string>
+    <string name="backup_cloud_last_upload">Last uploaded: %s</string>
+    <string name="backup_cloud_backup_now">Back up to the cloud now</string>
+    <string name="backup_cloud_files">Backups on the cloud (%d)</string>
+    <string name="backup_cloud_empty">There are no backups on the cloud storage yet.</string>
+    <string name="backup_cloud_delete_title">Delete this backup?</string>
+    <string name="backup_cloud_downloading">Downloading…</string>
+    <string name="backup_cloud_uploaded">Backup uploaded to the cloud</string>
+    <string name="backup_cloud_upload_failed">Cloud backup failed</string>
+    <string name="backup_cloud_listing_unsupported">This cloud storage can't list a directory.</string>
+    <string name="backup_cloud_file_gone">The backup is no longer on the cloud storage.</string>
+    <string name="backup_cloud_no_local_backup">There is no backup to upload yet.</string>
+
+    <!-- Missing extensions -->
+    <string name="missing_extensions">Missing extensions</string>
+    <string name="missing_extensions_none">Every extension the library needs is installed.</string>
+    <string name="missing_extensions_install_all">Install all</string>
+    <string name="missing_extensions_found">Can be installed</string>
+    <string name="missing_extensions_not_found">Not in the extension stores</string>
+    <string name="missing_extensions_not_listed">None of the added extension stores lists it. Add the store that provides it, then refresh.</string>
+    <string name="missing_extensions_provides">Provides:</string>
+    <string name="missing_extensions_listing_failed">The extension stores could not be reached. Check the connection and refresh.</string>
+    <string name="backup_restore_install_extensions">Install</string>
+    <string name="restore_completed_missing_extensions">Done in %1$s. %2$d extensions the manga come from are not installed.</string>
 </resources>

@@ -179,6 +179,9 @@ class BackupCreator(
         private const val MAX_AUTO_BACKUPS: Int = 4
         private val FILENAME_REGEX = """${BuildConfig.APPLICATION_ID}_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}.tachibk""".toRegex()
 
+        /** Whether [name] is one this app's automatic backups write, as opposed to a file put there by hand. */
+        fun isAutomaticBackupName(name: String): Boolean = FILENAME_REGEX.matches(name)
+
         fun getFilename(): String {
             val date = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ENGLISH).format(Date())
             return "${BuildConfig.APPLICATION_ID}_$date.tachibk"

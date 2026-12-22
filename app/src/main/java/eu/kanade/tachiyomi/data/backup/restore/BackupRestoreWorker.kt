@@ -12,7 +12,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import androidx.core.net.toFile
 import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.data.backup.BackupCloudStorage
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.system.cancelNotification
@@ -27,6 +29,7 @@ import mihon.core.metro.metroGraph
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import java.io.File
 
 class BackupRestoreWorker(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -53,7 +56,7 @@ class BackupRestoreWorker(private val context: Context, workerParams: WorkerPara
 
         return try {
             withContext(Dispatchers.IO) {
-                backupRestorerFactory.create(notifier = notifier, isSync = isSync).restore(uri, options)
+                backupRestorerFactory.create(notifier = notifier, isSync = isSync, silent = false).restore(uri, options)
             }
             Result.success()
         } catch (e: Exception) {
@@ -67,6 +70,11 @@ class BackupRestoreWorker(private val context: Context, workerParams: WorkerPara
             }
         } finally {
             context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
+            // A backup downloaded from the cloud storage was only needed for this restore
+            uri.takeIf { it.scheme == "file" }
+                ?.let { runCatching { it.toFile() }.getOrNull() }
+                ?.takeIf { it.parentFile == File(context.cacheDir, BackupCloudStorage.RESTORE_DIRECTORY) }
+                ?.delete()
         }
     }
 

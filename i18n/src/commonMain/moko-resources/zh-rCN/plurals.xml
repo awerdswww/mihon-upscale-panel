@@ -72,4 +72,8 @@
     <plurals name="notification_update_error">
         <item quantity="other">%1$d 更新失败</item>
     </plurals>
+
+    <plurals name="missing_extensions_count">
+        <item quantity="other">%1$d 个扩展未安装</item>
+    </plurals>
 </resources>

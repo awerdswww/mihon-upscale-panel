@@ -14,8 +14,6 @@ data class StubSource(
     override val name: String,
 ) : Source {
 
-    private val isInvalid: Boolean = name.isBlank() || lang.isBlank()
-
     override val supportsLatest: Boolean = false
 
     override suspend fun getPopularManga(page: Int): MangasPage = throw SourceNotInstalledException()
@@ -35,8 +33,12 @@ data class StubSource(
     override suspend fun getPageList(chapter: SChapter): List<Page> =
         throw SourceNotInstalledException()
 
-    override fun toString(): String =
-        if (!isInvalid) "$name (${lang.uppercase()})" else id.toString()
+    // A source restored from a backup made before its language was kept has only its name to show
+    override fun toString(): String = when {
+        name.isBlank() -> id.toString()
+        lang.isBlank() -> name
+        else -> "$name (${lang.uppercase()})"
+    }
 
     companion object {
         fun from(source: Source): StubSource {

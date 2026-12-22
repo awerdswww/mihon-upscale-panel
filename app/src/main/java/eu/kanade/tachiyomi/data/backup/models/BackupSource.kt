@@ -7,4 +7,6 @@ import kotlinx.serialization.protobuf.ProtoNumber
 data class BackupSource(
     @ProtoNumber(1) var name: String = "",
     @ProtoNumber(2) var sourceId: Long,
+    // Not in backups made before it was kept; without it a restored source can't show its language
+    @ProtoNumber(3) var lang: String = "",
 )

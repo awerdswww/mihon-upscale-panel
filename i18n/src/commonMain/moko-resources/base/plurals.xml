@@ -118,4 +118,9 @@
         <item quantity="one">%1$d update failed</item>
         <item quantity="other">%1$d updates failed</item>
     </plurals>
+
+    <plurals name="missing_extensions_count">
+        <item quantity="one">%1$d extension missing</item>
+        <item quantity="other">%1$d extensions missing</item>
+    </plurals>
 </resources>

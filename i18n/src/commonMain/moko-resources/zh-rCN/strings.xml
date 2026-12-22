@@ -1174,4 +1174,39 @@
     <string name="cloud_sync_upload_conflict_skip">跳过上传</string>
     <string name="cloud_sync_upload_conflict_overwrite">用新上传的文件替换</string>
     <string name="cloud_sync_upload_conflict_unverified">无法确认云端同名文件与本地章节一致。</string>
+
+    <!-- 云端备份 -->
+    <string name="backup_cloud">云端备份</string>
+    <string name="backup_cloud_summary_on">自动备份后上传到 %s</string>
+    <string name="backup_cloud_summary_off">自动上传已关闭（%s）</string>
+    <string name="backup_cloud_not_configured">把备份文件存到“远程同步”里配置的云存储上。请先去配置。</string>
+    <string name="backup_cloud_setup">去配置云存储</string>
+    <string name="backup_cloud_directory">远程目录</string>
+    <string name="backup_cloud_auto">自动同步</string>
+    <string name="backup_cloud_auto_summary">离开阅读器（返回、切到后台或熄屏）或书架有变动后自动备份并上传，定时备份后也会上传；保留最近 10 份</string>
+    <string name="backup_cloud_auto_restore">自动从云端同步到本机</string>
+    <string name="backup_cloud_auto_restore_summary">打开应用时以及应用在前台期间每 2 分钟，合并其他设备上传的书架和阅读进度。本机较新的进度不会被覆盖，应用设置各设备各自保留。</string>
+    <string name="backup_cloud_last_upload">上次上传：%s</string>
+    <string name="backup_cloud_backup_now">立即备份到云端</string>
+    <string name="backup_cloud_files">云端备份（%d）</string>
+    <string name="backup_cloud_empty">云端还没有备份文件。</string>
+    <string name="backup_cloud_delete_title">删除这份备份？</string>
+    <string name="backup_cloud_downloading">下载中…</string>
+    <string name="backup_cloud_uploaded">备份已上传到云端</string>
+    <string name="backup_cloud_upload_failed">云端备份失败</string>
+    <string name="backup_cloud_listing_unsupported">这个云存储不支持列出目录。</string>
+    <string name="backup_cloud_file_gone">这份备份已不在云端。</string>
+    <string name="backup_cloud_no_local_backup">还没有可上传的备份。</string>
+
+    <!-- 缺失的扩展 -->
+    <string name="missing_extensions">缺失的扩展</string>
+    <string name="missing_extensions_none">书库里用到的扩展都已安装。</string>
+    <string name="missing_extensions_install_all">全部安装</string>
+    <string name="missing_extensions_found">可以安装</string>
+    <string name="missing_extensions_not_found">扩展仓库里没有</string>
+    <string name="missing_extensions_not_listed">已添加的扩展仓库里都没有它。添加提供它的仓库后刷新。</string>
+    <string name="missing_extensions_provides">提供：</string>
+    <string name="missing_extensions_listing_failed">无法访问扩展仓库，请检查网络后刷新。</string>
+    <string name="backup_restore_install_extensions">安装</string>
+    <string name="restore_completed_missing_extensions">用时 %1$s。有 %2$d 个扩展没有安装，对应的漫画看不了。</string>
 </resources>

@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.OneDriveAuth
+import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,6 +28,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.chunked
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.withIndex
@@ -52,6 +54,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
 class BackupRestorer(
     @Assisted private val notifier: BackupNotifier,
     @Assisted private val isSync: Boolean,
+    // The automatic sync of the library doesn't tell the user what it is doing
+    @Assisted private val silent: Boolean,
     private val context: Context,
     private val downloadCache: DownloadCache,
     private val categoriesRestorer: CategoriesRestorer,
@@ -62,11 +66,12 @@ class BackupRestorer(
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
     private val oneDriveAuth: OneDriveAuth,
+    private val extensionManager: ExtensionManager,
 ) {
 
     @AssistedFactory
     fun interface Factory {
-        fun create(notifier: BackupNotifier, isSync: Boolean): BackupRestorer
+        fun create(notifier: BackupNotifier, isSync: Boolean, silent: Boolean): BackupRestorer
     }
 
     private var restoreAmount = 0
@@ -78,7 +83,7 @@ class BackupRestorer(
      */
     private var sourceMapping: Map<Long, String> = emptyMap()
 
-    suspend fun restore(uri: Uri, options: RestoreOptions) {
+    suspend fun restore(uri: Uri, options: RestoreOptions): Outcome {
         val startTime = System.currentTimeMillis()
 
         restoreFromFile(uri, options)
@@ -94,15 +99,42 @@ class BackupRestorer(
 
         val time = System.currentTimeMillis() - startTime
 
-        val logFile = writeErrorLog()
+        val missingExtensions =
+            // Counted after the restore, so a source whose extension is already there is left out
+            if (options.libraryEntries) missingExtensionCount(sourceMapping.keys) else 0
 
-        notifier.showRestoreComplete(
-            time,
-            errors.size,
-            logFile.parent,
-            logFile.name,
-            isSync,
-        )
+        if (!silent) {
+            val logFile = writeErrorLog()
+            notifier.showRestoreComplete(time, errors.size, logFile.parent, logFile.name, isSync, missingExtensions)
+        }
+        return Outcome(missingExtensions, errors.size, time)
+    }
+
+    /** What a restore came to. */
+    data class Outcome(
+        /** How many extensions provide sources of the restored manga that aren't installed. */
+        val missingExtensions: Int,
+        val errorCount: Int,
+        val durationMillis: Long,
+    )
+
+    // Notifications of progress and completion are for restorers that the user started
+    private fun report(block: BackupNotifier.() -> Unit) {
+        if (!silent) notifier.block()
+    }
+
+    /** How many extensions provide the sources of [sourceIds] that this device doesn't have. */
+    private suspend fun missingExtensionCount(sourceIds: Collection<Long>): Int {
+        val missing = sourceIds.filter { sourceManager.get(it) == null }
+        if (missing.isEmpty()) return 0
+        val available = extensionManager.availableExtensionsFlow.first()
+        val packages = mutableSetOf<String>()
+        return missing.count { id ->
+            // Sources without a listing are counted one by one
+            available.find { extension -> extension.sources.any { it.id == id } }
+                ?.let { !packages.add(it.pkgName) }
+                ?: true
+        }
     }
 
     private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
@@ -163,14 +195,19 @@ class BackupRestorer(
         }
     }
 
-    // Without a stub, a source that isn't installed has no name for the next backup to write
+    // Without a stub, a source that isn't installed has no name for the next backup to write, and
+    // without its language its name isn't shown in the manga screen
     private suspend fun restoreSourceNames(backupSources: List<BackupSource>) {
         backupSources
             .filter { it.name.isNotBlank() }
-            .filter {
-                sourceManager.get(it.sourceId) == null && stubSourceRepository.getStubSource(it.sourceId) == null
+            .forEach { backup ->
+                if (sourceManager.get(backup.sourceId) != null) return@forEach
+                val stub = stubSourceRepository.getStubSource(backup.sourceId)
+                if (stub != null && stub.lang.isNotBlank()) return@forEach
+                // The store listing knows the language of backups made before it was kept
+                val lang = backup.lang.ifBlank { extensionManager.getSourceData(backup.sourceId)?.lang.orEmpty() }
+                stubSourceRepository.upsertStubSource(backup.sourceId, lang = lang, name = backup.name)
             }
-            .forEach { stubSourceRepository.upsertStubSource(it.sourceId, lang = "", name = it.name) }
     }
 
     private fun CoroutineScope.restoreCategories(backupCategories: List<BackupCategory>) = launch {
@@ -178,12 +215,12 @@ class BackupRestorer(
         categoriesRestorer(backupCategories)
 
         val progress = restoreProgress.incrementAndFetch()
-        notifier.showRestoreProgress(
+        report { showRestoreProgress(
             context.stringResource(MR.strings.categories),
             progress,
             restoreAmount,
             isSync,
-        )
+        ) }
     }
 
     private fun CoroutineScope.restoreManga(
@@ -240,7 +277,7 @@ class BackupRestorer(
                     }
                 }
 
-                notifier.showRestoreProgress(chunk.last().title, restoreProgress.load(), restoreAmount, isSync)
+                report { showRestoreProgress(chunk.last().title, restoreProgress.load(), restoreAmount, isSync) }
             }
     }
 
@@ -268,12 +305,12 @@ class BackupRestorer(
         }
 
         val progress = restoreProgress.incrementAndFetch()
-        notifier.showRestoreProgress(
+        report { showRestoreProgress(
             context.stringResource(MR.strings.app_settings),
             progress,
             restoreAmount,
             isSync,
-        )
+        ) }
     }
 
     private fun CoroutineScope.restoreSourcePreferences(preferences: List<BackupSourcePreferences>) = launch {
@@ -281,12 +318,12 @@ class BackupRestorer(
         preferenceRestorer.restoreSource(preferences)
 
         val progress = restoreProgress.incrementAndFetch()
-        notifier.showRestoreProgress(
+        report { showRestoreProgress(
             context.stringResource(MR.strings.source_settings),
             progress,
             restoreAmount,
             isSync,
-        )
+        ) }
     }
 
     private fun CoroutineScope.restoreExtensionStores(
@@ -306,12 +343,12 @@ class BackupRestorer(
 
                     restoreProgress.incrementAndFetch()
                 }
-                notifier.showRestoreProgress(
+                report { showRestoreProgress(
                     context.stringResource(MR.strings.extensionStores),
                     restoreProgress.load(),
                     restoreAmount,
                     isSync,
-                )
+                ) }
             }
     }
 

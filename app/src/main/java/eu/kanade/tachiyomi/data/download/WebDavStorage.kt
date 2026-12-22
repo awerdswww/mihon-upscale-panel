@@ -27,6 +27,9 @@ import org.xml.sax.SAXException
 import tachiyomi.core.common.util.lang.withIOContext
 import java.io.IOException
 import java.io.InputStream
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -283,6 +286,92 @@ internal class WebDavStorage(
             }
         }
         return null
+    }
+
+    override suspend fun listFiles(directory: String): List<CloudSyncFile>? = withIOContext {
+        val url = config.resolveUrl(normalizePath(directory), trailingSlash = true)
+        val request = Request.Builder()
+            .url(url)
+            .headers(config.authHeaders())
+            .header("Depth", "1")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .method("PROPFIND", PROPFIND_FILES_BODY)
+            .build()
+        client.newCall(request).await().use { response ->
+            when (response.code) {
+                207 -> try {
+                    response.body.byteStream().use { parseFiles(url, it) }
+                        ?: throw IOException("Invalid WebDAV directory listing")
+                } catch (error: SAXException) {
+                    throw IOException("Invalid WebDAV directory listing", error)
+                }
+                404 -> emptyList()
+                403, 405, 501 -> null
+                else -> throw IOException("WebDAV PROPFIND failed: HTTP ${response.code}")
+            }
+        }
+    }
+
+    private fun parseFiles(directory: HttpUrl, input: InputStream): List<CloudSyncFile>? {
+        val multistatus = parseDavDocument(input).documentElement
+        if (multistatus.namespaceURI != DAV_NAMESPACE || multistatus.localName != "multistatus") return null
+        val directorySegments = directory.pathSegments.dropLast(1)
+        val resources = multistatus.getElementsByTagNameNS(DAV_NAMESPACE, "response")
+        val files = mutableListOf<CloudSyncFile>()
+        for (index in 0 until resources.length) {
+            val resource = resources.item(index) as Element
+            val href = resource.firstTextByTagName("href", DAV_NAMESPACE) ?: continue
+            val url = directory.resolve(href) ?: continue
+            if (url.scheme != directory.scheme || url.host != directory.host || url.port != directory.port) continue
+            val segments = url.pathSegments
+            val resourceSegments = if (segments.last().isEmpty()) segments.dropLast(1) else segments
+            if (resourceSegments.size != directorySegments.size + 1 ||
+                resourceSegments.dropLast(1) != directorySegments
+            ) {
+                continue
+            }
+            val status = resource.httpStatus()
+            if (status == 404 || status == 410) continue
+            if (status != null && status !in 200..299) continue
+
+            var isCollection = false
+            var size: Long? = null
+            var lastModified: Long? = null
+            val results = resource.getElementsByTagNameNS(DAV_NAMESPACE, "propstat")
+            for (resultIndex in 0 until results.length) {
+                val result = results.item(resultIndex) as Element
+                if (result.httpStatus() != 200) continue
+                val properties = result.getElementsByTagNameNS(DAV_NAMESPACE, "prop").item(0) as? Element
+                    ?: continue
+                isCollection =
+                    isCollection || properties.getElementsByTagNameNS(DAV_NAMESPACE, "collection").length > 0
+                properties.firstTextByTagName("getcontentlength", DAV_NAMESPACE)?.toLongOrNull()
+                    ?.takeIf { it >= 0 }?.let { size = it }
+                    properties.firstTextByTagName("getlastmodified", DAV_NAMESPACE)?.let { text ->
+                        parseHttpDate(text)?.let { lastModified = it }
+                    }
+            }
+            if (!isCollection) files += CloudSyncFile(segments.last(), size, lastModified)
+        }
+        return files.sortedBy { it.name }
+    }
+
+    override suspend fun removeFile(directory: String, fileName: String) = withIOContext {
+        val request = Request.Builder()
+            .url(config.resolveUrl(normalizePath(directory), fileName))
+            .headers(config.authHeaders())
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .delete()
+            .build()
+        client.newCall(request).await().use { response ->
+            if (response.code !in setOf(200, 204, 404, 410)) {
+                throw CloudStorageHttpException(
+                    response.code,
+                    "WebDAV file delete failed: HTTP ${response.code}",
+                    response.header("Retry-After")?.toLongOrNull(),
+                )
+            }
+        }
     }
 
     private suspend fun replaceFile(
@@ -612,6 +701,16 @@ internal class WebDavStorage(
               </d:prop>
             </d:propfind>
         """.trimIndent().toRequestBody("application/xml; charset=utf-8".toMediaType())
+        private val PROPFIND_FILES_BODY = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <d:propfind xmlns:d="DAV:">
+              <d:prop>
+                <d:getcontentlength />
+                <d:getlastmodified />
+                <d:resourcetype />
+              </d:prop>
+            </d:propfind>
+        """.trimIndent().toRequestBody("application/xml; charset=utf-8".toMediaType())
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
         private val CBZ_MEDIA_TYPE = "application/vnd.comicbook+zip".toMediaType()
         private val GENERIC_BINARY_MEDIA_TYPE = "application/octet-stream".toMediaType()
@@ -619,6 +718,19 @@ internal class WebDavStorage(
         private val MKCOL_SUCCESS_CODES = setOf(200, 201, 204, 405)
         private val AUTH_FAILURE_CODES = setOf(401, 407)
         private const val SEGMENT_SIZE = 8L * 1024L
+
+        // Servers following the old HTTP spec leave the seconds out when they are zero
+        private val HTTP_DATE_WITHOUT_SECONDS =
+            DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm zzz", Locale.US)
+
+        /** When the file was last changed, in epoch milliseconds, or null when [text] isn't an HTTP date. */
+        private fun parseHttpDate(text: String): Long? {
+            return runCatching {
+                ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+            }.recoverCatching {
+                ZonedDateTime.parse(text, HTTP_DATE_WITHOUT_SECONDS).toInstant().toEpochMilli()
+            }.getOrNull()
+        }
     }
 }
 

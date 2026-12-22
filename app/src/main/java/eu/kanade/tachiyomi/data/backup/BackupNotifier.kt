@@ -134,12 +134,37 @@ class BackupNotifier(
         }
     }
 
+    fun showCloudBackupComplete(fileName: String) {
+        context.cancelNotification(Notifications.ID_BACKUP_PROGRESS)
+
+        with(completeNotificationBuilder) {
+            setContentTitle(context.stringResource(MR.strings.backup_cloud_uploaded))
+            setContentText(fileName)
+
+            clearActions()
+            show(Notifications.ID_BACKUP_COMPLETE)
+        }
+    }
+
+    fun showCloudBackupError(error: String?) {
+        context.cancelNotification(Notifications.ID_BACKUP_PROGRESS)
+
+        with(completeNotificationBuilder) {
+            setContentTitle(context.stringResource(MR.strings.backup_cloud_upload_failed))
+            setContentText(error)
+
+            clearActions()
+            show(Notifications.ID_BACKUP_COMPLETE)
+        }
+    }
+
     fun showRestoreComplete(
         time: Long,
         errorCount: Int,
         path: String?,
         file: String?,
         sync: Boolean,
+        missingExtensions: Int = 0,
     ) {
         val contentTitle = if (sync) {
             context.stringResource(MR.strings.library_sync_complete)
@@ -158,15 +183,24 @@ class BackupNotifier(
         with(completeNotificationBuilder) {
             setContentTitle(contentTitle)
             setContentText(
-                context.pluralStringResource(
-                    MR.plurals.restore_completed_message,
-                    errorCount,
-                    timeString,
-                    errorCount,
-                ),
+                if (missingExtensions > 0) {
+                    context.stringResource(
+                        MR.strings.restore_completed_missing_extensions,
+                        timeString,
+                        missingExtensions,
+                    )
+                } else {
+                    context.pluralStringResource(
+                        MR.plurals.restore_completed_message,
+                        errorCount,
+                        timeString,
+                        errorCount,
+                    )
+                },
             )
 
             clearActions()
+            var opensErrors = false
             if (errorCount > 0 && !path.isNullOrEmpty() && !file.isNullOrEmpty()) {
                 val destFile = File(path, file)
                 val uri = destFile.getUriCompat(context)
@@ -177,6 +211,16 @@ class BackupNotifier(
                     MaterialSymbolsR.drawable.rounded_filled_folder,
                     context.stringResource(MR.strings.action_show_errors),
                     errorLogIntent,
+                )
+                opensErrors = true
+            }
+            if (missingExtensions > 0) {
+                val installIntent = NotificationReceiver.missingExtensionsPendingActivity(context)
+                if (!opensErrors) setContentIntent(installIntent)
+                addAction(
+                    MaterialSymbolsR.drawable.rounded_filled_extension,
+                    context.stringResource(MR.strings.backup_restore_install_extensions),
+                    installIntent,
                 )
             }
 

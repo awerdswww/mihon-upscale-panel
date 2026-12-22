@@ -30,6 +30,7 @@ import eu.kanade.domain.ui.model.setAppCompatDelegateThemeMode
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.crash.CrashActivity
 import eu.kanade.tachiyomi.crash.GlobalExceptionHandler
+import eu.kanade.tachiyomi.data.backup.BackupAutoSync
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.BufferedSourceFetcher
 import eu.kanade.tachiyomi.data.coil.CoverRequestInterceptor
@@ -102,6 +103,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Inject private lateinit var networkPreferences: NetworkPreferences
 
     @Inject private lateinit var uiPreferences: UiPreferences
+
+    @Inject private lateinit var backupAutoSync: BackupAutoSync
 
     // Lazy: only the image loader uses these, and process starts without UI (workers, receivers) never build it
     @Inject private lateinit var coverCache: Lazy<CoverCache>
@@ -213,6 +216,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // WorkManager is unavailable in the crash reporter process.
         if (WorkManager.isInitialized()) {
             graph.libraryCloudSync.start()
+            backupAutoSync.start()
             observeIdleTransferNotification(scope, transferStatusRefresh)
         }
     }
@@ -287,6 +291,8 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     override fun onStart(owner: LifecycleOwner) {
         SecureActivityDelegate.onApplicationStart(this)
         transferStatusRefresh.update { it + 1 }
+        // Coming back to the app is when the reading on another device matters
+        if (WorkManager.isInitialized()) backupAutoSync.pullIfDue()
         scope.launch(Dispatchers.IO) {
             if (DownloadStore.hasCloudUploads(this@App)) graph.downloadManager
         }

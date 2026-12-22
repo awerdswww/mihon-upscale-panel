@@ -70,7 +70,10 @@ import coil3.request.crossfade
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.DropdownMenu
+import eu.kanade.presentation.more.settings.screen.data.MissingExtensionsScreen
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
@@ -546,11 +549,15 @@ private fun ColumnScope.MangaContentInfo(
                 maxLines = 1,
             )
             DotSeparatorText()
+            // A source whose extension is missing can only be searched for where it gets installed
+            val navigator = LocalNavigator.currentOrThrow
+            val openMissingExtensions = { navigator.push(MissingExtensionsScreen()) }
             if (isStubSource) {
                 Icon(
                     imageVector = MaterialSymbols.RoundedFilled.Warning,
-                    contentDescription = null,
+                    contentDescription = stringResource(MR.strings.missing_extensions),
                     modifier = Modifier
+                        .clickableNoIndication { openMissingExtensions() }
                         .padding(end = 4.dp)
                         .size(16.dp),
                     tint = MaterialTheme.colorScheme.error,
@@ -559,7 +566,7 @@ private fun ColumnScope.MangaContentInfo(
             Text(
                 text = source.getNameForMangaInfo(),
                 modifier = Modifier.clickableNoIndication {
-                    doSearch(source.query(), false)
+                    if (isStubSource) openMissingExtensions() else doSearch(source.query(), false)
                 },
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,

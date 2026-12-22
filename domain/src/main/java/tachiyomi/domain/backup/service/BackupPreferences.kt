@@ -18,4 +18,29 @@ class BackupPreferences(
         Preference.appStateKey("last_auto_backup_timestamp"),
         0L,
     )
+
+    /** Uploads every automatic backup to the cloud storage saved under remote sync. */
+    val backupCloudSync: Preference<Boolean> = preferenceStore.getBoolean("backup_cloud_sync", false)
+
+    /** Where the backups go on the cloud storage, as a path from its root. */
+    val backupCloudDirectory: Preference<String> = preferenceStore.getString(
+        "backup_cloud_directory",
+        DEFAULT_CLOUD_DIRECTORY,
+    )
+
+    /** Merges the library and reading progress of backups that other devices uploaded, at every start. */
+    val backupCloudAutoRestore: Preference<Boolean> = preferenceStore.getBoolean("backup_cloud_auto_restore", true)
+
+    /** The backups on the cloud storage that this device made or merged already, by file name. */
+    val backupCloudKnown: Preference<Set<String>> = preferenceStore.getStringSet(
+        Preference.appStateKey("backup_cloud_known"),
+        emptySet(),
+    )
+
+    val backupCloudLastUpload: Preference<Long> = preferenceStore.getLong(
+        Preference.appStateKey("backup_cloud_last_upload"),
+        0L,
+    )
 }
+
+const val DEFAULT_CLOUD_DIRECTORY = "/apps/mihon/backups"

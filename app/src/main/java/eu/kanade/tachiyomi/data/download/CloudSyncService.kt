@@ -82,7 +82,23 @@ internal interface CloudStorage {
     suspend fun listRemoteFileSizes(remoteDirectory: String, fileNames: Set<String>): Map<String, Long?>?
     suspend fun deleteFile(directory: String, fileName: String, expectedHash: String)
     suspend fun deleteMangaCollection(directory: String)
+
+    /**
+     * Lists the files directly inside a directory. A null result means the provider can't list it, and a
+     * null size or date is unknown. A directory that doesn't exist yet has no files.
+     */
+    suspend fun listFiles(directory: String): List<CloudSyncFile>?
+
+    /** Deletes a file without checking its content first. */
+    suspend fun removeFile(directory: String, fileName: String)
 }
+
+internal data class CloudSyncFile(
+    val name: String,
+    val size: Long?,
+    /** Epoch milliseconds, or null when the provider didn't report one. */
+    val lastModified: Long?,
+)
 
 internal sealed interface CloudStorageConfig
 

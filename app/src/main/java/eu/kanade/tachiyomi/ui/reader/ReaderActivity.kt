@@ -61,6 +61,7 @@ import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.backup.BackupAutoSync
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
@@ -134,6 +135,8 @@ class ReaderActivity : BaseActivity() {
     @Inject private lateinit var readerPreferences: ReaderPreferences
 
     @Inject private lateinit var preferences: BasePreferences
+
+    @Inject private lateinit var backupAutoSync: BackupAutoSync
 
     lateinit var binding: ReaderActivityBinding
 
@@ -385,7 +388,22 @@ class ReaderActivity : BaseActivity() {
         config = null
         menuToggleToast?.cancel()
         readingModeToast?.cancel()
+        // The progress just read is what another device is waiting for, unless the reader is only
+        // being recreated (a rotation), in which case the new one carries on
+        if (!isChangingConfigurations) backupAutoSync.onReaderStopped()
         super.onDestroy()
+    }
+
+    override fun onStart() {
+        backupAutoSync.onReaderShown()
+        super.onStart()
+    }
+
+    override fun onStop() {
+        // Left for the home screen, another app or the screen off: what was read is shared now,
+        // whether the reader is closed next or opened again
+        if (!isChangingConfigurations) backupAutoSync.onReaderHidden()
+        super.onStop()
     }
 
     override fun onPause() {

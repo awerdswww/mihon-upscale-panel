@@ -41,7 +41,9 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.hippo.unifile.UniFile
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.presentation.more.settings.screen.data.CloudBackupScreen
 import eu.kanade.presentation.more.settings.screen.data.CreateBackupScreen
+import eu.kanade.presentation.more.settings.screen.data.MissingExtensionsScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.more.settings.screen.data.StorageInfo
 import eu.kanade.presentation.more.settings.widget.BasePreferenceWidget
@@ -50,12 +52,17 @@ import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateWorker
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker
 import eu.kanade.tachiyomi.data.export.LibraryExporter
+import eu.kanade.tachiyomi.data.download.cloudStorageConfig
+import eu.kanade.tachiyomi.data.download.cloudSyncSettingsChanges
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
@@ -70,6 +77,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.storage.service.StoragePreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.TextButton
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 
@@ -186,6 +194,36 @@ object SettingsDataScreen : SearchableSettings {
 
         val lastAutoBackup by backupPreferences.lastAutoBackupTimestamp.collectAsState()
 
+        val graph = context.appGraph
+        val downloadPreferences = graph.downloadPreferences
+        val cloudSummary by produceState<String?>(null) {
+            merge(
+                downloadPreferences.cloudSyncSettingsChanges(),
+                backupPreferences.backupCloudSync.changes().map { Unit },
+                backupPreferences.backupCloudDirectory.changes().map { Unit },
+            )
+                .map {
+                    if (downloadPreferences.cloudStorageConfig(downloadPreferences.cloudSyncStorage().get()) == null) {
+                        context.stringResource(MR.strings.cloud_sync_not_configured)
+                    } else {
+                        context.stringResource(
+                            if (backupPreferences.backupCloudSync.get()) {
+                                MR.strings.backup_cloud_summary_on
+                            } else {
+                                MR.strings.backup_cloud_summary_off
+                            },
+                            backupPreferences.backupCloudDirectory.get(),
+                        )
+                    }
+                }
+                .collect { value = it }
+        }
+        // The extensions the library reads from and that aren't installed
+        val missingExtensions by produceState(0) {
+            val used = graph.getFavorites.await().map { it.source }.toSet()
+            value = graph.sourceManager.getStubSources().count { it.id in used }
+        }
+
         val chooseBackup = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocument(),
         ) {
@@ -269,6 +307,21 @@ object SettingsDataScreen : SearchableSettings {
                         BackupCreateWorker.setupTask(context, it)
                         true
                     },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.backup_cloud),
+                    subtitle = cloudSummary,
+                    onClick = { navigator.push(CloudBackupScreen()) },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.missing_extensions),
+                    subtitle = pluralStringResource(
+                        MR.plurals.missing_extensions_count,
+                        missingExtensions,
+                        missingExtensions,
+                    ),
+                    visible = missingExtensions > 0,
+                    onClick = { navigator.push(MissingExtensionsScreen()) },
                 ),
                 Preference.PreferenceItem.InfoPreference(
                     stringResource(MR.strings.backup_info) + "\n\n" +
