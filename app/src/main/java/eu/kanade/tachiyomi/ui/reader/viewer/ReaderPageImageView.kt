@@ -27,6 +27,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.AttrRes
 import androidx.annotation.CallSuper
+import androidx.annotation.ColorInt
 import androidx.annotation.StyleRes
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.animation.doOnEnd
@@ -91,6 +92,7 @@ import tachiyomi.core.common.util.lang.launchUI
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.core.common.util.system.panel.PanelRect
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -131,6 +133,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
     protected fun addEnhancementStatusView(view: View) {
         enhancementStatusViews += view
         addView(view)
+    }
+
+    /** Same, with the [LayoutParams] of [view] applied on top of the page. */
+    protected fun addEnhancementStatusView(view: View, gravity: Int, margins: Int) {
+        enhancementStatusViews += view
+        addView(
+            view,
+            LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                this.gravity = gravity
+                setMargins(margins, margins, margins, margins)
+            },
+        )
     }
 
     protected fun bringEnhancementStatusToFront() {
@@ -269,6 +283,12 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private var outgoingProcessedView: SubsamplingScaleImageView? = null
     private var processedSwapAnimator: ValueAnimator? = null
 
+    /** Overlay hiding everything outside the current panel. Only present above a pager SSIV. */
+    private var panelMask: PanelMaskView? = null
+
+    /** The region [panelMask] leaves clear, as fractions of the whole image; laid onto the image shown. */
+    private var panelRegion: PanelRect? = null
+
     private data class EnhancementPollKey(
         val revision: Int,
         val mangaId: Long,
@@ -319,13 +339,24 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
-    private fun updateStatus(text: String?) {
+    /**
+     * Receives the enhancement status in place of the default label: the [EnhancementState] and the
+     * text the label would show, or null while the page shows two halves with labels of their own.
+     */
+    var onEnhancementStatus: ((state: EnhancementState, label: String?) -> Unit)? = null
+
+    private fun updateStatus(text: String?, state: EnhancementState = EnhancementState.ACTIVE) {
         val version = statusUpdateVersion.incrementAndGet()
         val revision = imageRevision
         val applyStatus = Runnable {
             // An older poll may still be posted when a new status or binding arrives.
             if (version == statusUpdateVersion.get() && revision == imageRevision) {
-                statusView.updateEnhancementStatus(text.takeIf { !suppressDefaultStatus && realCuganShowStatus })
+                val sink = onEnhancementStatus
+                if (sink != null) {
+                    sink(state, text.takeIf { !suppressDefaultStatus })
+                } else {
+                    statusView.updateEnhancementStatus(text.takeIf { !suppressDefaultStatus && realCuganShowStatus })
+                }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) applyStatus.run() else post(applyStatus)
@@ -393,6 +424,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * The zoomable image showing the page is being replaced by [to], which is ready and opens where
+     * [from] is now. The page can move [to] to where it should be shown instead, such as the panel
+     * being read; [from] stays where it is, so that the cross-fade between the two doesn't slide.
+     */
+    protected open fun onZoomableImageSwapping(from: SubsamplingScaleImageView, to: SubsamplingScaleImageView) {
+    }
+
     /** Cache failures must not hide a readable original page. Retry enhancement once per binding. */
     protected fun recoverEnhancedCacheLoad(error: Throwable?): Boolean {
         val file = currentCachedFile ?: return false
@@ -429,10 +468,23 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 }
                 prepareNonAnimatedImageView()
                 setNonAnimatedImage(original, displayConfig, originalStreamFn, allowEnhancement = retryEnhancement)
-                if (!retryEnhancement) updateStatus(context.stringResource(MR.strings.reader_status_raw))
+                if (!retryEnhancement) updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE)
             }
         }
         return true
+    }
+
+    /** Called when the user moves or zooms the page themselves, as opposed to the reader doing it. */
+    open fun onUserZoom() {}
+
+    private fun reportUserZoom(origin: Int) {
+        if (
+            origin == SubsamplingScaleImageView.ORIGIN_TOUCH ||
+            origin == SubsamplingScaleImageView.ORIGIN_FLING ||
+            origin == SubsamplingScaleImageView.ORIGIN_DOUBLE_TAP_ZOOM
+        ) {
+            onUserZoom()
+        }
     }
 
     @CallSuper
@@ -474,10 +526,15 @@ open class ReaderPageImageView @JvmOverloads constructor(
             setOnStateChangedListener(
                 object : SubsamplingScaleImageView.OnStateChangedListener {
                     override fun onScaleChanged(newScale: Float, origin: Int) {
+                        panelMask?.invalidate()
+                        reportUserZoom(origin)
                         this@ReaderPageImageView.onScaleChanged(newScale)
                     }
 
-                    override fun onCenterChanged(newCenter: PointF?, origin: Int) = Unit
+                    override fun onCenterChanged(newCenter: PointF?, origin: Int) {
+                        panelMask?.invalidate()
+                        reportUserZoom(origin)
+                    }
                 },
             )
             setOnClickListener { this@ReaderPageImageView.onViewClicked() }
@@ -522,6 +579,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         outgoingView?.clipBounds = null
         processedSwapView = null
         outgoingProcessedView = null
+        bindPanelMask()
     }
 
     private fun completeProcessedSwapTransition(notifyLoaded: Boolean) {
@@ -544,6 +602,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
         processedSwapView = null
         outgoingProcessedView = null
+        bindPanelMask()
 
         if (notifyLoaded) {
             onImageLoaded()
@@ -594,11 +653,6 @@ open class ReaderPageImageView @JvmOverloads constructor(
         targetConfig: Config?,
         setImageBlock: SubsamplingScaleImageView.() -> Unit,
     ) {
-        val targetScale = activeView.scale
-        val targetCenter = activeView.center?.let { PointF(it.x, it.y) }
-        val targetMinScale = activeView.minScale
-        val targetWidth = activeView.sWidth
-        val targetHeight = activeView.sHeight
         val revealStart = processedTransitionStartFraction.coerceIn(0f, 1f)
         val revealEnd = processedTransitionEndFraction.coerceIn(revealStart, 1f)
         outgoingProcessedView = activeView
@@ -614,7 +668,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     override fun onReady() {
                         if (processedSwapView !== this@apply) return
 
+                        // The outgoing view stayed on screen, and under the reader's fingers, while
+                        // this one decoded: where it is now is where this one has to be.
+                        val targetScale = activeView.scale
+                        val targetCenter = activeView.center?.let { PointF(it.x, it.y) }
+                        val targetMinScale = activeView.minScale
+                        val targetWidth = activeView.sWidth
+                        val targetHeight = activeView.sHeight
+                        // Leave it there, so that the cross-fade between the two doesn't slide.
+                        activeView.setScaleAndCenter(targetScale, targetCenter)
+
                         setupZoom(targetConfig)
+                        bindPanelMask()
 
                         val wasZoomed =
                             targetScale > 0f &&
@@ -624,16 +689,26 @@ open class ReaderPageImageView @JvmOverloads constructor(
                                 targetHeight > 0 &&
                                 targetScale > targetMinScale + 0.01f
 
+                        // Where the outgoing view is on the whole page, on the part this one shows.
+                        val from = activeView.shownFrame() ?: WHOLE_IMAGE
+                        val to = shownFrame() ?: WHOLE_IMAGE
                         if (wasZoomed) {
                             val zoomFactor = targetScale / targetMinScale
                             val mappedCenter = PointF(
-                                (targetCenter.x / targetWidth) * sWidth,
-                                (targetCenter.y / targetHeight) * sHeight,
+                                sWidth * ((from.left + (targetCenter.x / targetWidth) * from.width() - to.left) / to.width()),
+                                sHeight * ((from.top + (targetCenter.y / targetHeight) * from.height() - to.top) / to.height()),
                             )
                             val mappedScale = (minScale * zoomFactor).coerceIn(minScale, maxScale)
                             setScaleAndCenter(mappedScale, mappedCenter)
+                            onZoomableImageSwapping(activeView, this@apply)
                         } else if (isVisibleOnScreen()) {
                             landscapeZoom(true)
+                        }
+                        logcat(LogPriority.INFO) {
+                            "Processed swap ready: page $pageIndex, zoomed=$wasZoomed, " +
+                                "outgoing ${targetScale.toInt()}/${targetMinScale.toInt()}, " +
+                                "replacement min $minScale of ${sWidth}x$sHeight, " +
+                                "shown $to of the page (was $from)"
                         }
 
                         // onReady can run during onDraw. Reorder children after drawing returns.
@@ -662,8 +737,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private fun startProcessedSwapTransition(swapView: SubsamplingScaleImageView, revealStart: Float, revealEnd: Float) {
         swapView.bringToFront()
-        bringEnhancementStatusToFront()
         pageView = swapView
+        bindPanelMask()
+        bringEnhancementStatusToFront()
         val imageRect = displayedImageRect(swapView)
         val contentLeft = imageRect?.left ?: 0f
         val contentWidth = imageRect?.width() ?: swapView.width.toFloat()
@@ -708,7 +784,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             return
         }
         currentCachedFile = file
-        updateStatus(context.stringResource(MR.strings.reader_status_processed))
+        updateStatus(context.stringResource(MR.strings.reader_status_processed), EnhancementState.DONE)
 
         processedSwapView?.let { pendingView ->
             if (pageView === pendingView) {
@@ -949,6 +1025,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                         override fun onReady() {
                             setupZoom(config)
                             landscapeZoom(forward)
+                            bindPanelMask()
                             this@ReaderPageImageView.onImageLoaded()
                         }
 
@@ -961,10 +1038,20 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
-    private fun SubsamplingScaleImageView.landscapeZoom(forward: Boolean) {
+    /**
+     * Runs the landscape zoom regardless of the [Config.landscapeZoom] setting. All other guards still apply.
+     */
+    fun applyLandscapeZoom(forward: Boolean = true) {
+        currentSsiv?.landscapeZoom(forward, ignoreConfigFlag = true)
+    }
+
+    private fun SubsamplingScaleImageView.landscapeZoom(
+        forward: Boolean,
+        ignoreConfigFlag: Boolean = false,
+    ) {
         val zoomConfig = config ?: return
         if (
-            !zoomConfig.landscapeZoom ||
+            !(ignoreConfigFlag || zoomConfig.landscapeZoom) ||
             zoomConfig.minimumScaleType != SCALE_TYPE_CENTER_INSIDE ||
             sWidth <= sHeight ||
             scale != minScale
@@ -1039,7 +1126,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         imageRevision++
         hasDisplayedImage = false
         pendingInitialEnhancement = null
-        updateStatus(null)
+        updateStatus(null, EnhancementState.IDLE)
         currentCachedFile = null
         originalStreamFn = null
         clearProcessedSwapView()
@@ -1061,6 +1148,112 @@ open class ReaderPageImageView @JvmOverloads constructor(
             currentLoadedUri = null
             invalidate()
         }
+    }
+
+    /** The zoomable image currently shown; the enhanced replacement takes precedence once ready. */
+    private val currentSsiv: SubsamplingScaleImageView?
+        get() = processedSwapView?.takeIf { it.isReady } ?: pageView as? SubsamplingScaleImageView
+
+    /** True when the page is a ready SSIV image (not animated/PhotoView). */
+    val isZoomable: Boolean
+        get() = currentSsiv?.isReady == true
+
+    /**
+     * Fit a normalised region (0..1 of the whole image). Returns false (no-op) unless SSIV is ready.
+     * Animates with the double-tap animation speed; jumps when that is "No animation".
+     */
+    fun zoomToRegion(rect: PanelRect, animate: Boolean = true): Boolean {
+        val view = currentSsiv?.takeIf { it.isReady } ?: return false
+        return zoomToRegion(view, rect, animate)
+    }
+
+    /** Same for one given image, for a replacement that is not the current one yet. */
+    protected fun zoomToRegion(
+        view: SubsamplingScaleImageView,
+        rect: PanelRect,
+        animate: Boolean,
+    ): Boolean {
+        if (!view.isReady) return false
+        val sW = view.sWidth.toFloat()
+        val sH = view.sHeight.toFloat()
+        val shown = view.shownRect(rect)
+        val padX = shown.width * 0.03f
+        val padY = shown.height * 0.03f
+        val left = (shown.left - padX).coerceIn(0f, 1f)
+        val right = (shown.right + padX).coerceIn(0f, 1f)
+        val top = (shown.top - padY).coerceIn(0f, 1f)
+        val bottom = (shown.bottom + padY).coerceIn(0f, 1f)
+        val regionW = (right - left) * sW
+        val regionH = (bottom - top) * sH
+        if (regionW <= 0f || regionH <= 0f) return false
+        val fit = minOf(view.width / regionW, view.height / regionH)
+        // The view itself caps the scale at what a pinch-zoom may reach.
+        val scale = fit.coerceIn(view.minScale, maxOf(view.minScale, view.maxScale))
+        view.moveTo(scale, PointF(shown.centerX * sW, shown.centerY * sH), animate)
+        lastZoomTarget = String.format(
+            java.util.Locale.ROOT,
+            "on the image shown (%.3f,%.3f)-(%.3f,%.3f), scale %.2f of %.2f..%.2f, image %dx%d",
+            shown.left, shown.top, shown.right, shown.bottom, scale, view.minScale, view.maxScale, view.sWidth, view.sHeight,
+        )
+        return true
+    }
+
+    /** How the last [zoomToRegion] placed its region on the image the view shows; for logs. */
+    protected var lastZoomTarget: String? = null
+        private set
+
+    /**
+     * Back to full-page fit (minScale, image centre). Returns false unless SSIV is ready.
+     * Animates with the double-tap animation speed; jumps when that is "No animation".
+     */
+    fun zoomToFullPage(animate: Boolean = true): Boolean {
+        val view = currentSsiv?.takeIf { it.isReady } ?: return false
+        view.moveTo(view.minScale, PointF(view.sWidth / 2f, view.sHeight / 2f), animate)
+        return true
+    }
+
+    private fun SubsamplingScaleImageView.moveTo(scale: Float, center: PointF, animate: Boolean) {
+        val configured = config?.zoomDuration ?: 1
+        val duration = configured.getSystemScaledDuration()
+        if (animate && configured > 1 && duration > 1) {
+            animateScaleAndCenter(scale, center)!!
+                .withDuration(duration.toLong())
+                .withEasing(EASE_IN_OUT_QUAD)
+                .withInterruptible(true)
+                .start()
+        } else {
+            setScaleAndCenter(scale, center)
+        }
+    }
+
+    /**
+     * Hides everything outside [region] (normalised to the whole image) with [color], or shows the
+     * whole image when [region] is null. No-op for animated and webtoon pages.
+     */
+    fun setPanelMask(region: PanelRect?, @ColorInt color: Int) {
+        val mask = panelMask ?: return
+        mask.color = color
+        panelRegion = region
+        mask.region = region?.let { currentSsiv?.shownRect(it) }
+    }
+
+    /** Keeps the mask aligned with the image that is actually displayed, on top of it; labels stay above the mask. */
+    private fun bindPanelMask() {
+        panelMask?.let { mask ->
+            mask.ssiv = currentSsiv
+            // Each copy of the page may show another part of it, see shownFrame.
+            mask.region = panelRegion?.let { mask.ssiv?.shownRect(it) }
+            if (mask.ssiv != null) mask.bringToFront()
+        }
+        bringEnhancementStatusToFront()
+    }
+
+    private fun removePanelMask() {
+        panelMask?.let {
+            it.ssiv = null
+            removeView(it)
+        }
+        panelMask = null
     }
 
     /**
@@ -1124,6 +1317,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
         pageView = createSubsamplingPageView()
         addView(pageView, MATCH_PARENT, MATCH_PARENT)
+
+        removePanelMask()
+        if (!isWebtoon) {
+            panelMask = PanelMaskView(context).also {
+                addView(it, MATCH_PARENT, MATCH_PARENT)
+            }
+            bindPanelMask()
+        }
         bringEnhancementStatusToFront()
     }
 
@@ -1160,24 +1361,25 @@ open class ReaderPageImageView @JvmOverloads constructor(
         setMinimumScaleType(config.minimumScaleType)
         setMinimumDpi(1) // Just so that very small image will be fit for initial load
         setCropBorders(config.cropBorders)
-        setOnImageEventListener(
-            object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
-                override fun onReady() {
-                    setupZoom(config)
-                    if (isVisibleOnScreen()) landscapeZoom(true)
-                    this@ReaderPageImageView.onImageLoaded()
-                }
+            setOnImageEventListener(
+                object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
+                    override fun onReady() {
+                        setupZoom(config)
+                        if (isVisibleOnScreen()) landscapeZoom(true)
+                        bindPanelMask()
+                        this@ReaderPageImageView.onImageLoaded()
+                    }
 
-                override fun onImageLoadError(e: Exception) {
-                    this@ReaderPageImageView.onImageLoadError(e)
-                }
-            },
-        )
+                    override fun onImageLoadError(e: Exception) {
+                        this@ReaderPageImageView.onImageLoadError(e)
+                    }
+                },
+            )
 
-        when (data) {
-            is BitmapDrawable -> {
-                setImageWithCurrentCrop(ImageSource.bitmap(data.bitmap))
-            }
+            when (data) {
+                is BitmapDrawable -> {
+                    setImageWithCurrentCrop(ImageSource.bitmap(data.bitmap))
+                }
             is BufferedSource -> {
                 // Determine hardware config and load stream for SSIV display
                 setHardwareConfig(ImageUtil.canUseHardwareBitmap(data))
@@ -1201,7 +1403,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     ) {
         if (isSettingProcessedImage) return
         if (!realCuganEnabled) {
-            updateStatus(context.stringResource(MR.strings.reader_status_raw))
+            updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE)
             return
         }
 
@@ -1230,7 +1432,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
         if (ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
             logcat(LogPriority.DEBUG) { "ReaderPageImageView: Page $pIdx marked as skipped, showing RAW" }
-            updateStatus(context.stringResource(MR.strings.reader_status_raw))
+            updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE)
             return
         }
 
@@ -1307,14 +1509,14 @@ open class ReaderPageImageView @JvmOverloads constructor(
                     if (shouldCheckCache) {
                         shouldCheckCache = false
                         if (ImageEnhancementCache.isSkipped(mId, cId, pIdx, configHash, pageVariant)) {
-                            withUIContext { updateStatus(context.stringResource(MR.strings.reader_status_raw)) }
+                            withUIContext { updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE) }
                             return@launchIO
                         }
                         val file = ImageEnhancementCache.getCachedImage(mId, cId, pIdx, configHash, pageVariant)
                         if (file != null) {
                             val alreadyDisplayed = withUIContext {
                                 if (key.revision == imageRevision && currentLoadedUri == file.toURI().toString()) {
-                                    updateStatus(context.stringResource(MR.strings.reader_status_processed))
+                                    updateStatus(context.stringResource(MR.strings.reader_status_processed), EnhancementState.DONE)
                                     true
                                 } else {
                                     false
@@ -1367,7 +1569,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                         updateStatus(context.activeEnhancementLabel(mId, cId, pIdx, pageVariant))
                     } else if (ImageEnhancer.hasRequest(mId, cId, pIdx, pageVariant)) {
                         if (!wasEnhancing) {
-                            updateStatus(context.stringResource(MR.strings.reader_status_queued))
+                            updateStatus(context.stringResource(MR.strings.reader_status_queued), EnhancementState.QUEUED)
                         } else {
                             updateStatus(context.stringResource(MR.strings.reader_status_finishing))
                         }
@@ -1395,7 +1597,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                                 streamFn = streamFn,
                             )
                         } else {
-                            updateStatus(context.stringResource(MR.strings.reader_status_raw))
+                            updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE)
                             delay(2000)
                             return@launchIO
                         }
@@ -1415,7 +1617,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
             } catch (e: OutOfMemoryError) {
                 // Enhancement is optional; retain the original if a cached replacement is too large.
                 logcat(LogPriority.ERROR, e) { "ReaderPageImageView: Not enough memory for enhanced page $pIdx" }
-                updateStatus(context.stringResource(MR.strings.reader_status_raw))
+                updateStatus(context.stringResource(MR.strings.reader_status_raw), EnhancementState.IDLE)
             } finally {
                 // SharedFlow never completes. Its producer must not keep a finished observer alive.
                 cacheEvents.cancel()
@@ -1427,6 +1629,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         if (pageView is WebtoonStripImageView) return
         clearProcessedSwapView()
         removeView(pageView)
+        removePanelMask()
 
         pageView = WebtoonStripImageView(context)
         addView(pageView, MATCH_PARENT, WRAP_CONTENT)
@@ -1474,6 +1677,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         if (pageView is AppCompatImageView) return
         clearProcessedSwapView()
         removeView(pageView)
+        removePanelMask()
 
         pageView = if (isWebtoon) {
             AppCompatImageView(context)
@@ -1590,3 +1794,49 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
 private const val MAX_ZOOM_SCALE = 5F
 private const val PROCESSED_SWAP_DURATION_MS = 280L
+
+private val WHOLE_IMAGE = RectF(0f, 0f, 1f, 1f)
+
+/**
+ * The part of the whole image that [view] shows, as fractions of it. With border cropping on, the
+ * image view's decoder shows the paper between the white margins only, and which margins it crops
+ * it decides per decoded image, on a copy of a resolution of its own: the page replaced by its
+ * enhanced version shows another part than the one its panels were found on. Read off the decoder
+ * the view holds (their names are kept in the release rules); null when that fails.
+ */
+private fun SubsamplingScaleImageView.shownFrame(): RectF? {
+    if (!isReady) return null
+    return runCatching {
+        val decoder = SubsamplingScaleImageView::class.java
+            .getDeclaredField("decoder")
+            .also { it.isAccessible = true }
+            .get(this)
+        fun crop(name: String): Int = decoder.javaClass.getDeclaredField(name).also { it.isAccessible = true }.getInt(decoder)
+        val source = decoder.javaClass.getDeclaredField("decoder").also { it.isAccessible = true }.get(decoder)
+        val width = source.javaClass.getMethod("getWidth").invoke(source) as Int
+        val height = source.javaClass.getMethod("getHeight").invoke(source) as Int
+        val left = crop("cropLeft")
+        val top = crop("cropTop")
+        val right = left + crop("cropWidth")
+        val bottom = top + crop("cropHeight")
+        if (left < 0 || top < 0 || right <= left || bottom <= top || width < right || height < bottom) {
+            null
+        } else {
+            RectF(left / width.toFloat(), top / height.toFloat(), right / width.toFloat(), bottom / height.toFloat())
+        }
+    }.getOrNull()
+}
+
+/** [rect] of the whole image, as fractions of it, where [view] shows it: in the view's own source space. */
+private fun SubsamplingScaleImageView.shownRect(rect: PanelRect): PanelRect {
+    val frame = shownFrame() ?: WHOLE_IMAGE
+    fun x(value: Float) = (value - frame.left) / frame.width()
+    fun y(value: Float) = (value - frame.top) / frame.height()
+    return PanelRect(
+        left = x(rect.left),
+        top = y(rect.top),
+        right = x(rect.right),
+        bottom = y(rect.bottom),
+        corners = rect.corners.mapIndexed { i, value -> if (i % 2 == 0) x(value) else y(value) },
+    )
+}

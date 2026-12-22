@@ -110,3 +110,20 @@
 -keepclassmembers class androidx.viewpager.widget.** {
     android.widget.Scroller mScroller;
 }
+
+# Panel zoom reads the border crop the image view's decoder applied to the page it shows
+# (SubsamplingScaleImageView.decoder -> Decoder.cropLeft/Top/Width/Height and the decoder's size).
+-keepclassmembers class com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView {
+    private com.davemorrissey.labs.subscaleview.decoder.ImageRegionDecoder decoder;
+}
+-keepclassmembers class com.davemorrissey.labs.subscaleview.decoder.Decoder {
+    private int cropLeft;
+    private int cropTop;
+    private int cropWidth;
+    private int cropHeight;
+    private ca.mpreg.imagedecoder.ImageDecoder decoder;
+}
+-keepclassmembers class ca.mpreg.imagedecoder.ImageDecoder {
+    public int getWidth();
+    public int getHeight();
+}

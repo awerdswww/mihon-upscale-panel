@@ -21,6 +21,7 @@ import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
 import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
+import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
@@ -28,6 +29,8 @@ import eu.kanade.tachiyomi.ui.reader.loader.RemoteComicPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.reader.viewer.EnhancementState
+import eu.kanade.tachiyomi.ui.reader.viewer.PanelProgressView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.reader.viewer.activeEnhancementLabel
@@ -36,8 +39,10 @@ import eu.kanade.tachiyomi.ui.reader.viewer.updateEnhancementStatus
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isNightMode
+import eu.kanade.tachiyomi.util.system.readerBackgroundColor
 import eu.kanade.tachiyomi.util.waifu2x.ImageEnhancementCache
 import eu.kanade.tachiyomi.util.waifu2x.ImageEnhancer
+import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +67,12 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.core.common.util.system.panel.ContourPanelDetector
+import tachiyomi.core.common.util.system.panel.GrayImage
+import tachiyomi.core.common.util.system.panel.PanelOrder
+import tachiyomi.core.common.util.system.panel.PanelRect
+import tachiyomi.core.common.util.system.panel.PanelSteps
+import tachiyomi.core.common.util.system.panel.StripMode
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -86,6 +97,7 @@ class PagerPageHolder(
         val isAnimated: Boolean,
         val background: Drawable?,
         val splitPages: Set<ReaderPage>,
+        val analysisSource: Buffer?,
     )
 
     /**
@@ -114,6 +126,70 @@ class PagerPageHolder(
     private var loadJob: Job? = null
 
     /**
+     * Detected panels of the displayed image in reading order, normalised to 0..1 of the whole
+     * image (after split and crop by the page pipeline, margins included). Empty when panel
+     * navigation is off, detection hasn't finished, failed, or found fewer than 2 panels.
+     */
+    private var panels: List<PanelRect> = emptyList()
+
+    /** One zoom target per step: a panel, or a slice of a panel too wide or tall to be enlarged. */
+    private class Step(val region: PanelRect, val panel: Int, val part: Int, val parts: Int)
+
+    /** [panels] as the reader steps through them, in reading order. */
+    private var steps: List<Step> = emptyList()
+
+    /** Whether panel navigation has at least two steps to go through on this page. */
+    val hasPanels: Boolean
+        get() = steps.size >= 2
+
+    /**
+     * Index into [steps] of the step currently zoomed to, or -1 for the full page.
+     */
+    private var stepIndex = -1
+
+    /**
+     * The analysis of the displayed image, kept to lay the steps out again when the view changes
+     * size. Its panels lie on the whole image; the view may show a cropped part of it.
+     */
+    private class PageAnalysis(
+        val gray: GrayImage,
+        val background: Int,
+        val panels: List<PanelRect>,
+        val rightToLeft: Boolean,
+    )
+
+    private var analysis: PageAnalysis? = null
+
+    /**
+     * Job laying the steps out off the main thread.
+     */
+    private var stepsJob: Job? = null
+
+    /** True while the reader moved to the page through the panel being read, and waits for its last step. */
+    private var pendingEnterLast = false
+
+    /** The reader moved or zoomed the page by hand since the last step; a swap of the image then leaves it be. */
+    private var userMoved = false
+
+    /** True while the page's enhancement is under way, so that finishing is worth announcing. */
+    private var enhancing = false
+
+    /**
+     * Job running panel detection for the current image, off the main thread.
+     */
+    private var detectJob: Job? = null
+
+    /**
+     * Whether the displayed image was rotated to fit. Rotated pages skip panel detection.
+     */
+    private var rotated = false
+
+    /**
+     * True once detection has completed for the current image (with or without panels found).
+     */
+    private var detectionFinished = false
+
+    /**
      * Job for loading the extra page and processing changes to its status.
      */
     private var extraLoadJob: Job? = null
@@ -129,6 +205,16 @@ class PagerPageHolder(
     private val leftStatusView by lazy { createHalfStatusView(Gravity.BOTTOM or Gravity.START) }
     private val rightStatusView by lazy { createHalfStatusView(Gravity.BOTTOM or Gravity.END) }
 
+    /** Label at the bottom of the page: progress through the panels and the enhancement status. */
+    private val panelProgress: PanelProgressView by lazy {
+        PanelProgressView(context).also {
+            it.isVisible = false
+            addEnhancementStatusView(it, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 12.dpToPx)
+        }
+    }
+
+    private val hideEnhancementStatus = Runnable { panelProgress.setStatus(null) }
+
     init {
         // Set page index for enhancement priority tracking
         pageIndex = page.index
@@ -139,6 +225,7 @@ class PagerPageHolder(
         val pageInset = viewer.config.verticalPaddingDp.dpToPx
         setPadding(pageInset, pageInset, pageInset, pageInset)
         suppressDefaultStatus = extraPage != null
+        onEnhancementStatus = { state, label -> setEnhancementStatus(state, label) }
         originalImageSourceFactory = { buildOriginalDisplaySource() }
         if (usesEnhancedDisplayTransform()) {
             enhancedImageSourceFactory = { buildEnhancedDisplaySource(it) }
@@ -162,6 +249,10 @@ class PagerPageHolder(
         super.onDetachedFromWindow()
         loadJob?.cancel()
         loadJob = null
+        detectJob?.cancel()
+        detectJob = null
+        stepsJob?.cancel()
+        stepsJob = null
         extraLoadJob?.cancel()
         extraLoadJob = null
         extraEnhancementWatchJob?.cancel()
@@ -281,6 +372,17 @@ class PagerPageHolder(
      * Called when the page is ready.
      */
     private suspend fun setImage(remoteLoader: RemoteComicPageLoader?) {
+        detectJob?.cancel()
+        detectJob = null
+        stepsJob?.cancel()
+        stepsJob = null
+        panels = emptyList()
+        steps = emptyList()
+        stepIndex = -1
+        pendingEnterLast = false
+        analysis = null
+        detectionFinished = false
+        syncPanelOverlay()
         progressIndicator?.setProgress(100)
         refreshEnhancementTargets()
         awaitCombinedPageLayoutIfNeeded()
@@ -319,7 +421,7 @@ class PagerPageHolder(
                         minimumScaleType = viewer.config.imageScaleType,
                         cropBorders = viewer.config.imageCropBorders,
                         zoomStartPosition = viewer.config.imageZoomType,
-                        landscapeZoom = viewer.config.landscapeZoom,
+                        landscapeZoom = viewer.config.landscapeZoom && !viewer.config.panelNavigation,
                     ),
                     streamFn.takeUnless { usesTransformedEnhancedDisplay() },
                 )
@@ -333,6 +435,9 @@ class PagerPageHolder(
                 // The current half is now visible. Inserting its sibling before this point can
                 // detach this holder and cancel its image load, which briefly shows a black page.
                 insertSplitPagesAfterDisplay(renderedPage.splitPages)
+            }
+            renderedPage.analysisSource?.let { analysisSource ->
+                detectJob = scope.launch(Dispatchers.Default) { detectPanels(analysisSource) }
             }
         } catch (_: CancellationException) {
             if (showReadProgress) progressIndicator?.hide()
@@ -378,6 +483,8 @@ class PagerPageHolder(
         val splitPages = mutableSetOf<ReaderPage>()
         val source = currentDisplayStream(page)?.use { s1 ->
             val primarySource = Buffer().readFrom(s1)
+            // Rotated pages skip panel detection
+            rotated = extraPage == null && viewer.config.dualPageRotateToFit && isWideImage(primarySource)
             if (extraPage != null) {
                 currentDisplayStream(extraPage!!)?.use { s2 ->
                     mergeOrSplitPages(
@@ -399,7 +506,14 @@ class PagerPageHolder(
         } else {
             null
         }
-        return RenderedPage(source, isAnimated, background, splitPages)
+        // Independent in-memory copy for panel detection; decoding happens later off the IO path.
+        // Combined spreads are laid out per half, so they are read one page at a time.
+        val analysisSource = if (viewer.config.panelNavigation && !isAnimated && !rotated && extraPage == null) {
+            Buffer().also { source.peek().readAll(it) }
+        } else {
+            null
+        }
+        return RenderedPage(source, isAnimated, background, splitPages, analysisSource)
     }
 
     private suspend fun awaitCombinedPageLayoutIfNeeded() {
@@ -1181,6 +1295,209 @@ class PagerPageHolder(
     }
 
     /**
+     * Runs panel detection on [analysisSource] (the processed image) and lays out the steps: the
+     * panels in reading order, large ones in slices. Falls back to landscape zoom when the page has
+     * fewer than 2 panels.
+     */
+    private suspend fun detectPanels(analysisSource: BufferedSource) {
+        try {
+            // The whole page, margins included: its regions are put on the part of the page the
+            // view shows when zoomed to, which border cropping may have cut smaller.
+            val gray = ImageUtil.decodeGrayForAnalysis(analysisSource)
+            val start = System.currentTimeMillis()
+            val config = viewer.config
+            val rightToLeft = config.panelsRunRightToLeft(viewer)
+            val pageAnalysis = gray?.let { analyse(it, rightToLeft, config.panelStripMode) }
+            val parts = pageAnalysis?.let { stepsOf(it, config.panelSubdivide) }.orEmpty()
+            logcat(LogPriority.INFO) {
+                "Panel detection: page ${page.number}, image ${gray?.width}x${gray?.height}, " +
+                    "${pageAnalysis?.panels?.size ?: 0} panels, ${parts.size} steps " +
+                    "in ${System.currentTimeMillis() - start}ms"
+            }
+            withContext(Dispatchers.Main) {
+                val ordered = pageAnalysis?.panels.orEmpty()
+                panels = if (ordered.size >= 2) ordered else emptyList()
+                analysis = pageAnalysis
+                publishSteps(parts)
+                detectionFinished = true
+                if (panels.isEmpty() && viewer.config.landscapeZoom && isVisibleOnScreen()) {
+                    applyLandscapeZoom()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // panels stays empty (reset in setImage), so navigation falls back to page turns.
+            logcat(LogPriority.ERROR, e) { "Panel detection failed" }
+        }
+    }
+
+    /** Finds the panels of the page and puts them in reading order. */
+    private fun analyse(gray: GrayImage, rightToLeft: Boolean, stripMode: StripMode): PageAnalysis {
+        val detection = ContourPanelDetector().detectWithBackground(gray)
+            ?: return PageAnalysis(gray, 255, emptyList(), rightToLeft)
+        val ordered = PanelOrder.sort(
+            detection.panels,
+            rightToLeft = rightToLeft,
+            isSpread = gray.width > gray.height,
+            strips = stripMode,
+            middleGutter = if (stripMode == StripMode.ALWAYS) {
+                { block -> PanelOrder.middleGutter(gray, detection.background, block) }
+            } else {
+                null
+            },
+        )
+        return PageAnalysis(gray, detection.background, ordered, rightToLeft)
+    }
+
+    /** [PageAnalysis.panels] as steps: each panel in as many slices as it takes to enlarge its text. */
+    private fun stepsOf(analysis: PageAnalysis, subdivide: Boolean): List<Step> {
+        val viewAspect = height.toFloat() / width
+        val parts = if (subdivide && viewAspect > 0f && viewAspect.isFinite()) {
+            PanelSteps.splitAll(
+                analysis.panels,
+                pageAspect = analysis.gray.height.toFloat() / analysis.gray.width,
+                viewAspect = viewAspect,
+                rightToLeft = analysis.rightToLeft,
+                profile = { region, byColumn ->
+                    PanelSteps.inkProfile(analysis.gray, analysis.background, region, byColumn)
+                },
+            )
+        } else {
+            analysis.panels.map { listOf(it) }
+        }
+        return parts.flatMapIndexed { panel, slices ->
+            slices.mapIndexed { part, region -> Step(region, panel, part, slices.size) }
+        }
+    }
+
+    /** Shows new [steps], with the reader kept on the panel they were on. */
+    private fun publishSteps(steps: List<Step>) {
+        val shownPanel = this.steps.getOrNull(stepIndex)?.panel
+        this.steps = if (panels.isEmpty()) emptyList() else steps
+        stepIndex = shownPanel?.let { panel -> this.steps.indexOfFirst { it.panel == panel } } ?: -1
+        if (pendingEnterLast && this.steps.size >= 2 && viewer.isSelectedHolder(this)) {
+            pendingEnterLast = false
+            zoomToStep(this.steps.lastIndex, animate = false)
+        } else {
+            syncPanelOverlay()
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // How much a panel is enlarged depends on the shape of the view.
+        val analysis = analysis ?: return
+        if ((w == oldw && h == oldh) || w <= 0 || h <= 0) return
+        val subdivide = viewer.config.panelSubdivide
+        stepsJob?.cancel()
+        stepsJob = scope.launch(Dispatchers.Default) {
+            val steps = stepsOf(analysis, subdivide)
+            withContext(Dispatchers.Main) {
+                if (this@PagerPageHolder.analysis === analysis) publishSteps(steps)
+            }
+        }
+    }
+
+    /**
+     * Step cursor API: [stepIndex] -1 means the full page. Each function returns true only if it
+     * consumed the navigation and the zoom was applied; the index never moves unless the zoom
+     * succeeded, so callers fall through to a normal page turn on false.
+     */
+    fun stepPanelForward(): Boolean {
+        if (steps.size < 2 || stepIndex == steps.lastIndex) return false
+        return zoomToStep(stepIndex + 1)
+    }
+
+    fun stepPanelBackward(): Boolean {
+        if (stepIndex > 0) return zoomToStep(stepIndex - 1)
+        if (stepIndex == 0) return zoomToStep(-1)
+        return false
+    }
+
+    /**
+     * Opens the page on its last step, for when turning back lands here. A page whose view was
+     * just created is still finding its panels; it then opens on the last step once they are known.
+     */
+    fun enterAtLastPanel(): Boolean {
+        if (steps.size < 2) {
+            pendingEnterLast = !detectionFinished
+            return false
+        }
+        return zoomToStep(steps.lastIndex, animate = false)
+    }
+
+    fun resetPanelCursor() {
+        if (stepIndex != -1) zoomToStep(-1, animate = false)
+    }
+
+    private fun zoomToStep(index: Int, animate: Boolean = true): Boolean {
+        val shown = if (index < 0) {
+            zoomToFullPage(animate)
+        } else {
+            steps.getOrNull(index)?.let { zoomToRegion(it.region, animate) } ?: false
+        }
+        if (!shown) return false
+        stepIndex = index
+        userMoved = false
+        logcat(LogPriority.INFO) {
+            val step = steps.getOrNull(index)
+            "Panel step ${index + 1}/${steps.size}: panel ${step?.panel} part ${step?.part?.plus(1)}/${step?.parts} " +
+                "of the page ${step?.region?.let(::place)}; $lastZoomTarget"
+        }
+        syncPanelOverlay()
+        return true
+    }
+
+    private fun place(rect: PanelRect): String =
+        String.format(java.util.Locale.ROOT, "(%.3f,%.3f)-(%.3f,%.3f)", rect.left, rect.top, rect.right, rect.bottom)
+
+    /**
+     * The enhanced image replaces the original while the page is on a step. It opens where the
+     * original was when the swap began, which by then is not the step being read, so the step is
+     * put back on it; the original stays put until the cross-fade is over, see the caller.
+     */
+    override fun onZoomableImageSwapping(from: SubsamplingScaleImageView, to: SubsamplingScaleImageView) {
+        val step = steps.getOrNull(stepIndex) ?: return
+        if (userMoved) return
+        if (!zoomToRegion(to, step.region, animate = false)) return
+        logcat(LogPriority.INFO) { "Panel step ${stepIndex + 1}/${steps.size} restored on the enhanced page" }
+        syncPanelOverlay()
+    }
+
+    override fun onUserZoom() {
+        userMoved = true
+    }
+
+    /** Hides everything outside the current step when panel isolation is on, and moves the progress label along. */
+    private fun syncPanelOverlay() {
+        val region = steps.getOrNull(stepIndex)?.region?.takeIf { viewer.config.panelIsolation }
+        setPanelMask(region, context.readerBackgroundColor(viewer.config.theme))
+        panelProgress.setSteps(IntArray(panels.size) { panel -> steps.count { it.panel == panel } }, stepIndex)
+    }
+
+    /**
+     * Shows what the enhancement of the page is doing in the progress label. Finishing is announced
+     * for a moment only when the reader saw it under way; a page that was enhanced already says nothing.
+     */
+    private fun setEnhancementStatus(state: EnhancementState, label: String?) {
+        val progress = panelProgress
+        progress.removeCallbacks(hideEnhancementStatus)
+        when (state) {
+            EnhancementState.QUEUED, EnhancementState.ACTIVE -> enhancing = true
+            EnhancementState.DONE -> {
+                if (!enhancing) {
+                    progress.setStatus(null)
+                    return
+                }
+                progress.postDelayed(hideEnhancementStatus, 3000)
+            }
+            EnhancementState.IDLE -> enhancing = false
+        }
+        progress.setStatus(label?.let { context.stringResource(MR.strings.panel_status_ai, it) })
+    }
+
+    /**
      * Called when the page has an error.
      */
     private fun setError(error: Throwable?) {
@@ -1206,6 +1523,11 @@ class PagerPageHolder(
         hasReceivedSelection = true
         setTransitionTargetPage(page)
         super.onPageSelected(forward)
+        if (viewer.config.panelNavigation && viewer.config.landscapeZoom && detectionFinished &&
+            panels.isEmpty()
+        ) {
+            applyLandscapeZoom(forward)
+        }
         ImageEnhancer.reprioritizeAround(
             pageIndex = page.index,
             pageVariant = enhancementVariantFor(page),

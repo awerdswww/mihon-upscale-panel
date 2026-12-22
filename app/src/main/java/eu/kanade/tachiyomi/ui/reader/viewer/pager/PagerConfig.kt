@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.navigation.EdgeNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.KindlishNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.LNavigation
 import eu.kanade.tachiyomi.ui.reader.viewer.navigation.RightAndLeftNavigation
+import tachiyomi.core.common.util.system.panel.StripMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
@@ -54,6 +55,28 @@ class PagerConfig(
     var landscapeZoom = false
         private set
 
+    var panelNavigation = false
+        private set
+
+    var panelIsolation = false
+        private set
+
+    var panelDirection = ReaderPreferences.PanelDirection.PAGE
+        private set
+
+    var panelStripMode = StripMode.AUTO
+        private set
+
+    var panelSubdivide = true
+        private set
+
+    /** Whether the panels of a page run right to left, by the reading direction chosen for them. */
+    fun panelsRunRightToLeft(viewer: PagerViewer): Boolean = when (panelDirection) {
+        ReaderPreferences.PanelDirection.PAGE -> viewer is R2LPagerViewer
+        ReaderPreferences.PanelDirection.LEFT_TO_RIGHT -> false
+        ReaderPreferences.PanelDirection.RIGHT_TO_LEFT -> true
+    }
+
     init {
         readerPreferences.readerTheme
             .register(
@@ -81,6 +104,22 @@ class PagerConfig(
 
         readerPreferences.landscapeZoom
             .register({ landscapeZoom = it }, { imagePropertyChangedListener?.invoke() })
+
+        // Pages detect their panels while loading, so a change has to reload them
+        readerPreferences.panelNavigation
+            .register({ panelNavigation = it }, { imagePropertyChangedListener?.invoke() })
+
+        readerPreferences.panelIsolation
+            .register({ panelIsolation = it })
+
+        readerPreferences.panelDirection
+            .register({ panelDirection = it }, { imagePropertyChangedListener?.invoke() })
+
+        readerPreferences.panelStripMode
+            .register({ panelStripMode = it.mode }, { imagePropertyChangedListener?.invoke() })
+
+        readerPreferences.panelSubdivide
+            .register({ panelSubdivide = it }, { imagePropertyChangedListener?.invoke() })
 
         readerPreferences.navigationModePager
             .register({ navigationMode = it }, { updateNavigation(navigationMode) })

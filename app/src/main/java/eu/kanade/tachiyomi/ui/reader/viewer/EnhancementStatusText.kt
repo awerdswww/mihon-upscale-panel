@@ -9,6 +9,21 @@ import eu.kanade.tachiyomi.util.waifu2x.Waifu2x
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 
+/** What the enhancement of a page is doing, for `ReaderPageImageView.onEnhancementStatus`. */
+enum class EnhancementState {
+    /** The page is shown without enhancement being on its way. */
+    IDLE,
+
+    /** Waiting for its turn. */
+    QUEUED,
+
+    /** Preparing the model, enhancing or saving. */
+    ACTIVE,
+
+    /** The enhanced page is shown. */
+    DONE,
+}
+
 internal fun Context.activeEnhancementLabel(
     mangaId: Long,
     chapterId: Long,
