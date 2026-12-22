@@ -13,6 +13,7 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import tachiyomi.core.common.preference.getEnumSet
+import tachiyomi.core.common.util.system.panel.StripMode
 import tachiyomi.i18n.MR
 
 @Inject
@@ -117,6 +118,19 @@ class ReaderPreferences(
     val navigateToPan: Preference<Boolean> = preferenceStore.getBoolean("navigate_pan", true)
 
     val landscapeZoom: Preference<Boolean> = preferenceStore.getBoolean("landscape_zoom", true)
+
+    val panelNavigation: Preference<Boolean> = preferenceStore.getBoolean("panel_navigation", false)
+
+    val panelIsolation: Preference<Boolean> = preferenceStore.getBoolean("panel_isolation", false)
+
+    val panelDirection: Preference<PanelDirection> = preferenceStore.getEnum(
+        "panel_direction",
+        PanelDirection.PAGE,
+    )
+
+    val panelStripMode: Preference<PanelStripMode> = preferenceStore.getEnum("panel_strip_mode", PanelStripMode.AUTO)
+
+    val panelSubdivide: Preference<Boolean> = preferenceStore.getBoolean("panel_subdivide", true)
 
     val cropBordersWebtoon: Preference<Boolean> = preferenceStore.getBoolean("crop_borders_webtoon", false)
 
@@ -374,6 +388,21 @@ class ReaderPreferences(
         NEVER(MR.strings.dual_page_view_never),
         ALWAYS(MR.strings.dual_page_view_always),
         WIDE(MR.strings.dual_page_view_wide),
+    }
+
+    /** Reading direction of the panels of a page, which need not be the direction its pages turn in. */
+    enum class PanelDirection(val titleRes: StringResource) {
+        /** However the pages turn: right to left in a right-to-left reader, left to right otherwise. */
+        PAGE(MR.strings.panel_direction_page),
+        LEFT_TO_RIGHT(MR.strings.panel_direction_left_to_right),
+        RIGHT_TO_LEFT(MR.strings.panel_direction_right_to_left),
+    }
+
+    /** Whether pages of stacked cells, the way 4-koma are printed, are read down their columns. */
+    enum class PanelStripMode(val titleRes: StringResource, val mode: StripMode) {
+        OFF(MR.strings.strip_layout_off, StripMode.OFF),
+        AUTO(MR.strings.strip_layout_auto, StripMode.AUTO),
+        ALWAYS(MR.strings.strip_layout_always, StripMode.ALWAYS),
     }
 
     companion object {

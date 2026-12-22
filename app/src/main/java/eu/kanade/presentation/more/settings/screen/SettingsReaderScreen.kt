@@ -207,6 +207,7 @@ object SettingsReaderScreen : SearchableSettings {
 
         val navMode by navModePref.collectAsState()
         val imageScaleType by imageScaleTypePref.collectAsState()
+        val panelNavigation by readerPreferences.panelNavigation.collectAsState()
         val rotateToFit by rotateToFitPref.collectAsState()
 
         return Preference.PreferenceGroup(
@@ -258,6 +259,36 @@ object SettingsReaderScreen : SearchableSettings {
                     preference = readerPreferences.navigateToPan,
                     title = stringResource(MR.strings.pref_navigate_pan),
                     visible = navMode != 5,
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelNavigation,
+                    title = stringResource(MR.strings.pref_panel_navigation),
+                    subtitle = stringResource(MR.strings.pref_panel_navigation_summary),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelIsolation,
+                    title = stringResource(MR.strings.pref_panel_isolation),
+                    subtitle = stringResource(MR.strings.pref_panel_isolation_summary),
+                    visible = panelNavigation,
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = readerPreferences.panelDirection,
+                    entries = ReaderPreferences.PanelDirection.entries.associateWith { stringResource(it.titleRes) },
+                    title = stringResource(MR.strings.pref_panel_direction),
+                    visible = panelNavigation,
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = readerPreferences.panelStripMode,
+                    entries = ReaderPreferences.PanelStripMode.entries.associateWith { stringResource(it.titleRes) },
+                    title = stringResource(MR.strings.pref_panel_strip_mode),
+                    subtitle = stringResource(MR.strings.pref_panel_strip_mode_summary),
+                    visible = panelNavigation,
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = readerPreferences.panelSubdivide,
+                    title = stringResource(MR.strings.pref_panel_subdivide),
+                    subtitle = stringResource(MR.strings.pref_panel_subdivide_summary),
+                    visible = panelNavigation,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = readerPreferences.automaticSplitsPage(),

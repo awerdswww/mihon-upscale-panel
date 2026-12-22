@@ -181,6 +181,46 @@ private fun ColumnScope.PagerViewerSettings(viewModel: ReaderSettingsViewModel) 
         pref = viewModel.preferences.navigateToPan,
     )
 
+    val panelNavigation by viewModel.preferences.panelNavigation.collectAsState()
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_panel_navigation),
+        pref = viewModel.preferences.panelNavigation,
+    )
+
+    if (panelNavigation) {
+        CheckboxItem(
+            label = stringResource(MR.strings.pref_panel_isolation),
+            pref = viewModel.preferences.panelIsolation,
+        )
+
+        val panelDirection by viewModel.preferences.panelDirection.collectAsState()
+        SettingsChipRow(MR.strings.pref_panel_direction) {
+            ReaderPreferences.PanelDirection.entries.forEach {
+                FilterChip(
+                    selected = it == panelDirection,
+                    onClick = { viewModel.preferences.panelDirection.set(it) },
+                    label = { Text(stringResource(it.titleRes)) },
+                )
+            }
+        }
+
+        val panelStripMode by viewModel.preferences.panelStripMode.collectAsState()
+        SettingsChipRow(MR.strings.pref_panel_strip_mode) {
+            ReaderPreferences.PanelStripMode.entries.forEach {
+                FilterChip(
+                    selected = it == panelStripMode,
+                    onClick = { viewModel.preferences.panelStripMode.set(it) },
+                    label = { Text(stringResource(it.titleRes)) },
+                )
+            }
+        }
+
+        CheckboxItem(
+            label = stringResource(MR.strings.pref_panel_subdivide),
+            pref = viewModel.preferences.panelSubdivide,
+        )
+    }
+
     val pageTransitions by viewModel.preferences.pageTransitions.collectAsState()
     val bookTransitions by viewModel.preferences.bookPageTransitions.collectAsState()
     val bookTransitionsEnabled = pageTransitions && bookTransitions
