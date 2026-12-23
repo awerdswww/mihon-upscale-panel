@@ -555,7 +555,7 @@
     <string name="panel_direction_left_to_right">Left to right</string>
     <string name="panel_direction_right_to_left">Right to left</string>
     <string name="pref_panel_strip_mode">4-koma pages</string>
-    <string name="pref_panel_strip_mode_summary">Read pages of stacked cells down one column, then the next. Auto leaves illustrations, regular pages and text pages as they are.</string>
+    <string name="pref_panel_strip_mode_summary">Read pages of stacked cells down one column, then the next. Auto leaves regular pages and text pages as they are; an illustration over cells of a size is read first, then the right column, then the left.</string>
     <string name="strip_layout_off">Row by row</string>
     <string name="strip_layout_auto">Auto</string>
     <string name="strip_layout_always">Always by column</string>

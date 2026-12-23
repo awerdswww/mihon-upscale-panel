@@ -10,7 +10,7 @@ A personal fork of [Mihon Upscale](https://github.com/HaoweiLi97/mihon_img_upsca
 
 Everything Mihon Upscale has is kept: AI image enhancement on the GPU or NPU, book page turns, ink filters, chapter sync to WebDAV or OneDrive, and browsing local and remote files. The [upstream README](https://github.com/HaoweiLi97/mihon_img_upscale) describes those.
 
-The app installs as **Mihon Upscale Panel** (`app.mihon.upscale.panel`), beside Mihon and Mihon Upscale, and needs Android 8.0 or newer. There are no prebuilt releases here; build it yourself.
+The app installs as **Mihon Upscale Panel** (`app.mihon.upscale.panel`), beside Mihon and Mihon Upscale, and needs Android 8.0 or newer. Prebuilt APKs are on the [Releases](https://github.com/awerdswww/mihon-upscale-panel/releases) page (`arm64-v8a` for most phones, `universal` for other devices), or build it yourself.
 
 ## Panel-by-panel reading
 
@@ -21,10 +21,10 @@ The settings are in the reader's settings sheet, **Reading mode** tab, and in **
 | Panel-by-panel navigation | Zoom into each detected panel before turning the page |
 | Hide around the current panel | Fill everything outside the zoomed panel with the reader background |
 | Panel reading direction | Left to right, right to left, or the same as the page turns; it doesn't have to follow the reading mode |
-| 4-koma pages | Read pages of stacked cells down one column, then the next; illustrations, regular pages and text pages are left as they are |
+| 4-koma pages | Read pages of stacked cells down one column, then the next; on a page with an illustration over cells of a size, read the illustration, the right column, then the left one. Other pages are left as they are |
 | Step through wide strips in slices | Panels too wide or tall to be enlarged are shown in two or more parts |
 
-A small label shows how many panels the page has and which one you are on. Narrow columns beside 4-koma cells, usually the author's notes, are read after the cells. Panels are detected on each page and followed when borders are cropped or when the enhanced image replaces the original.
+A small label shows how many panels the page has and which one you are on. Narrow columns beside 4-koma cells, usually the author's notes, are read after the cells. On a page printed as a grid of equal cells, a cell that a speech bubble or an effect blurred with its neighbour is put back on the grid, so that it is zoomed as one cell. Panels are detected on each page and followed when borders are cropped or when the enhanced image replaces the original.
 
 Panel-by-panel reading exists in the classic paged viewers only. Leave **Use high quality renderer** off: that viewer has no panel navigation.
 
@@ -59,7 +59,7 @@ You need JDK 17 or newer, the Android SDK (its path goes into `local.properties`
 ./gradlew assembleRelease
 ```
 
-The APKs land in `app/build/outputs/apk/release/`; `app-arm64-v8a-release.apk` is the one for most phones. A release build is signed with the key described in `keystore.properties` in the repository root (copy `keystore.properties.example` to start one); without that file it is signed with the debug key. Builds signed with different keys don't update each other, so keep the key you install with. Add `-Pinclude-telemetry=false` to leave telemetry out. The NPU backends need extra model preparation; see the upstream README.
+The APKs land in `app/build/outputs/apk/release/`; `app-arm64-v8a-release.apk` is the one for most phones. A release build is signed with the key described in `keystore.properties` in the repository root (copy `keystore.properties.example` to start one); without that file it is signed with the debug key. Builds signed with different keys don't update each other, so keep the key you install with; a build you make yourself doesn't update a released APK, which is signed with the key of the releases. Add `-Pinclude-telemetry=false` to leave telemetry out. The NPU backends need extra model preparation; see the upstream README.
 
 ## License and models
 

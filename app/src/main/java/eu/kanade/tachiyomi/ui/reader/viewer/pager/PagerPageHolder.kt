@@ -76,6 +76,7 @@ import tachiyomi.core.common.util.system.panel.StripMode
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.math.max
@@ -1304,6 +1305,7 @@ class PagerPageHolder(
             // The whole page, margins included: its regions are put on the part of the page the
             // view shows when zoomed to, which border cropping may have cut smaller.
             val gray = ImageUtil.decodeGrayForAnalysis(analysisSource)
+            keepGrayForTests(page, gray)
             val start = System.currentTimeMillis()
             val config = viewer.config
             val rightToLeft = config.panelsRunRightToLeft(viewer)
@@ -1332,6 +1334,24 @@ class PagerPageHolder(
         }
     }
 
+    /**
+     * Keeps the gray image a page is analysed on, as the device decoded it, so that the detection
+     * can be run offline on exactly those pixels: only while a folder named "panel-gray-dump" lies
+     * in the app's files, which none but a test on an emulator has. A file holds the width and the
+     * height as four bytes each, then a byte per pixel.
+     */
+    private fun keepGrayForTests(page: ReaderPage, gray: GrayImage?) {
+        if (gray == null) return
+        val folder = File(context.filesDir, "panel-gray-dump")
+        if (!folder.isDirectory) return
+        try {
+            val bytes = java.nio.ByteBuffer.allocate(8 + gray.pixels.size).putInt(gray.width).putInt(gray.height).put(gray.pixels)
+            File(folder, "${page.index}.gray").writeBytes(bytes.array())
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Keeping the gray image failed" }
+        }
+    }
+
     /** Finds the panels of the page and puts them in reading order. */
     private fun analyse(gray: GrayImage, rightToLeft: Boolean, stripMode: StripMode): PageAnalysis {
         val detection = ContourPanelDetector().detectWithBackground(gray)
@@ -1346,6 +1366,8 @@ class PagerPageHolder(
             } else {
                 null
             },
+            // What tells a row of cells under a picture from the picture itself.
+            profile = { region, byColumn -> PanelSteps.inkProfile(gray, detection.background, region, byColumn) },
         )
         return PageAnalysis(gray, detection.background, ordered, rightToLeft)
     }

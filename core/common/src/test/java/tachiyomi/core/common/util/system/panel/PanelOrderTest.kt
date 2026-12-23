@@ -199,6 +199,27 @@ class PanelOrderTest {
     }
 
     @Test
+    fun `an illustration over two rows of cells of a size comes first, then the right column, then the left`() {
+        val illustration = PanelRect(0f, 0f, 1f, 0.4f)
+        val cells = (0 until 2).flatMap { row -> listOf(cell(0, row, rows = 2, top = 0.45f), cell(1, row, rows = 2, top = 0.45f)) }
+        val page = cells + illustration
+
+        assertEquals(
+            listOf(illustration, cell(1, 0, 2, 0.45f), cell(1, 1, 2, 0.45f), cell(0, 0, 2, 0.45f), cell(0, 1, 2, 0.45f)),
+            PanelOrder.sort(page, rightToLeft = true, strips = StripMode.AUTO),
+        )
+        assertEquals(
+            listOf(illustration, cell(0, 0, 2, 0.45f), cell(0, 1, 2, 0.45f), cell(1, 0, 2, 0.45f), cell(1, 1, 2, 0.45f)),
+            PanelOrder.sort(page, rightToLeft = false, strips = StripMode.AUTO),
+        )
+        // Row by row without strips.
+        assertEquals(
+            listOf(illustration, cell(1, 0, 2, 0.45f), cell(0, 0, 2, 0.45f), cell(1, 1, 2, 0.45f), cell(0, 1, 2, 0.45f)),
+            PanelOrder.sort(page, rightToLeft = true),
+        )
+    }
+
+    @Test
     fun `a title over the cells is read with the first of them`() {
         // Centred over both columns, the title would else join them into one.
         val title = PanelRect(0.4f, 0f, 0.6f, 0.015f)

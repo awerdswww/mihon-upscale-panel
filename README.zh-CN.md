@@ -10,7 +10,7 @@
 
 Mihon Upscale 原有的功能都保留着：GPU 或 NPU 上的 AI 图像增强、书本翻页、墨水滤镜、章节同步到 WebDAV 或 OneDrive、浏览本机和远程文件。这些请看[上游的说明](https://github.com/HaoweiLi97/mihon_img_upscale)。
 
-应用名为 **Mihon Upscale Panel**（包名 `app.mihon.upscale.panel`），与 Mihon、Mihon Upscale 并存安装，需要 Android 8.0 或更高版本。这里不提供现成的安装包，请自行编译。
+应用名为 **Mihon Upscale Panel**（包名 `app.mihon.upscale.panel`），与 Mihon、Mihon Upscale 并存安装，需要 Android 8.0 或更高版本。现成的安装包在 [Releases](https://github.com/awerdswww/mihon-upscale-panel/releases) 页面（大多数手机用 `arm64-v8a`，其余设备用 `universal`），也可以自行编译。
 
 ## 逐格阅读
 
@@ -21,10 +21,10 @@ Mihon Upscale 原有的功能都保留着：GPU 或 NPU 上的 AI 图像增强�
 | 逐格导航 | 翻页前先依次放大到识别出的每个分格 |
 | 遮住当前分格以外的区域 | 用阅读器背景色填充当前放大分格之外的内容 |
 | 分格阅读方向 | 从左到右、从右到左或跟随翻页方向，不必和阅读模式一致 |
-| 四格漫画 | 按列阅读，先读完一列再读下一列；插画页、普通漫画页和文字页不受影响 |
+| 四格漫画 | 按列阅读，先读完一列再读下一列；大图下面是同样大小的格子时，依次读大图、右列、左列。其它页面不受影响 |
 | 横条和大格分段放大 | 宽到放不大的格子分成两段或更多逐步显示 |
 
-页面下方有个小标签，显示这一页共有几格、当前在第几格。四格旁边窄窄的一列（通常是作者的话）排在格子之后读。分格是按显示出来的页面识别的，裁掉白边或换成增强后的图片之后位置依然正确。
+页面下方有个小标签，显示这一页共有几格、当前在第几格。四格旁边窄窄的一列（通常是作者的话）排在格子之后读。规则网格排版的页面（比如四格合集）上，被气泡或特效和邻格糊在一起的格子会按网格重新摆正，每一格单独放大。分格是按显示出来的页面识别的，裁掉白边或换成增强后的图片之后位置依然正确。
 
 逐格阅读只在经典的分页阅读器里有。请关掉「使用高质量渲染器」，那个阅读器没有逐格导航。
 
@@ -59,7 +59,7 @@ Mihon Upscale 原有的功能都保留着：GPU 或 NPU 上的 AI 图像增强�
 ./gradlew assembleRelease
 ```
 
-安装包在 `app/build/outputs/apk/release/`，大多数手机用 `app-arm64-v8a-release.apk`。正式版用仓库根目录 `keystore.properties` 里描述的密钥签名（可以从 `keystore.properties.example` 复制一份来写）；没有这个文件时用的是调试密钥。不同密钥签名的包不能互相覆盖安装，所以第一次用哪把密钥就一直用它。加上 `-Pinclude-telemetry=false` 可以不带遥测。NPU 后端需要额外准备模型，见上游说明。
+安装包在 `app/build/outputs/apk/release/`，大多数手机用 `app-arm64-v8a-release.apk`。正式版用仓库根目录 `keystore.properties` 里描述的密钥签名（可以从 `keystore.properties.example` 复制一份来写）；没有这个文件时用的是调试密钥。不同密钥签名的包不能互相覆盖安装，所以第一次用哪把密钥就一直用它；自己编译的包不能覆盖安装 Release 里的包，后者用的是发布这些包的密钥。加上 `-Pinclude-telemetry=false` 可以不带遥测。NPU 后端需要额外准备模型，见上游说明。
 
 ## 许可证与模型
 

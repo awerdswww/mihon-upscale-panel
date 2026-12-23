@@ -1,5 +1,6 @@
 package tachiyomi.core.common.util.system.panel
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -17,6 +18,9 @@ object PanelOrder {
 
     /** A row of panels covering at least this share of the block's width separates the blocks above and below it. */
     private const val DIVIDER_SHARE = 0.9f
+
+    /** Cells of a size differ by at most this share of the first one's width and height. */
+    private const val SAME_SIZE_SHARE = 0.1f
 
     /**
      * Sorts [panels] into reading order.
@@ -41,12 +45,19 @@ object PanelOrder {
  * stacked cells separated by a gutter that no panel reaches across. Such a block is read down one
  * column and then the next, in reading direction. Which blocks count is up to [strips]; the rest of
  * the page, such as an illustration above the cells, keeps the rules above. [middleGutter] finds the
- * paper gutter across a block for [StripMode.ALWAYS] and may be null without it.
+ * paper gutter across a block for [StripMode.ALWAYS] and may be null without it. In
+ * [StripMode.AUTO], two rows of cells count only when all of them are of a size and a picture
+ * printed across the page lies beside them, as on the pages of 4-koma collections that print one
+ * above two rows: picture, right column, left column.
  *
  * Margin notes: a column at either side of a block narrower than [MIN_COLUMN_SHARE] of it holds no
  * cells but the author's notes printed beside them, as on 4-koma pages. Its panels are read one by
  * one, before the block when they lie on the side read first and after it otherwise, so that they
  * neither pass for cells nor join the rows of the block.
+ *
+ * Grids: a page printed as a grid of equal cells is put back on that grid first, see [PanelGrid];
+ * [profile], the ink of the page per row and per column of a region, is what lets it find a row of
+ * cells under a picture and may be null.
  */
     fun sort(
         panels: List<PanelRect>,
@@ -54,10 +65,12 @@ object PanelOrder {
         isSpread: Boolean = false,
         strips: StripMode = StripMode.OFF,
         middleGutter: ((block: PanelRect) -> Float?)? = null,
+        profile: ((region: PanelRect, byColumn: Boolean) -> FloatArray)? = null,
     ): List<PanelRect> {
-        if (panels.size < 2) return panels.toList()
-        if (!isSpread) return sortBlock(panels, rightToLeft, strips, middleGutter)
-        val (left, right) = panels.partition { it.centerX < 0.5f }
+        val fitted = PanelGrid.fit(panels, profile)
+        if (fitted.size < 2) return fitted
+        if (!isSpread) return sortBlock(fitted, rightToLeft, strips, middleGutter)
+        val (left, right) = fitted.partition { it.centerX < 0.5f }
         val first = if (rightToLeft) right else left
         val second = if (rightToLeft) left else right
         return sortBlock(first, rightToLeft, strips, middleGutter) +
@@ -73,10 +86,11 @@ object PanelOrder {
         rightToLeft: Boolean,
         strips: StripMode,
         middleGutter: ((block: PanelRect) -> Float?)?,
+        besidePicture: Boolean = false,
     ): List<PanelRect> {
         if (panels.size < 2) return panels.toList()
         val (cells, notes) = marginNotes(panels)
-        if (notes.isEmpty()) return sortCells(panels, rightToLeft, strips, middleGutter)
+        if (notes.isEmpty()) return sortCells(panels, rightToLeft, strips, middleGutter, besidePicture)
 
         val centre = (cells.minOf { it.left } + cells.maxOf { it.right }) / 2f
         val first = ArrayList<PanelRect>(notes.size)
@@ -88,7 +102,7 @@ object PanelOrder {
         val byPlace = compareBy<PanelRect>({ it.top }, { it.left })
         first.sortWith(byPlace)
         last.sortWith(byPlace)
-        first += sortCells(cells, rightToLeft, strips, middleGutter)
+        first += sortCells(cells, rightToLeft, strips, middleGutter, besidePicture)
         first += last
         return first
     }
@@ -118,10 +132,11 @@ object PanelOrder {
         rightToLeft: Boolean,
         strips: StripMode,
         middleGutter: ((block: PanelRect) -> Float?)?,
+        besidePicture: Boolean,
     ): List<PanelRect> {
         if (panels.size < 2) return panels.toList()
         if (strips != StripMode.OFF) {
-            sortStrips(panels, rightToLeft, strips, middleGutter)?.let { return it }
+            sortStrips(panels, rightToLeft, strips, middleGutter, besidePicture)?.let { return it }
         }
 
         val rows = rows(panels)
@@ -129,7 +144,9 @@ object PanelOrder {
             if (strips != StripMode.OFF) {
                 // Cells stacked below a panel that spans the block are a strip block of their own.
                 val blocks = bands(rows, panels)
-                if (blocks.size > 1) return blocks.flatMap { sortBlock(it, rightToLeft, strips, middleGutter) }
+                if (blocks.size > 1) {
+                    return blocks.flatMap { sortBlock(it, rightToLeft, strips, middleGutter, besidePicture = true) }
+                }
             }
             return rows.flatMap { sortBlock(it, rightToLeft, strips, middleGutter) }
         }
@@ -155,12 +172,14 @@ object PanelOrder {
      * caller falls back to the row-by-row rules. A cell is a row of a column; it is read with the
      * row-by-row rules of its own. Panels much smaller than the cells (a title, a page number) would
      * bridge the columns, so they are left out of the layout and read with the cell they lie closest to.
+     * [besidePicture] tells that a picture printed across the page lies above or below the block.
      */
     private fun sortStrips(
         panels: List<PanelRect>,
         rightToLeft: Boolean,
         strips: StripMode,
         middleGutter: ((block: PanelRect) -> Float?)?,
+        besidePicture: Boolean,
     ): List<PanelRect>? {
         val strict = strips == StripMode.AUTO
         val areas = panels.map { it.width * it.height }.sorted()
@@ -186,7 +205,10 @@ object PanelOrder {
         if (columns.any { it.width() < block.width * MIN_COLUMN_SHARE }) return null
 
         val rows = columns.map(::rows)
-        if (strict && (columns.size != 2 || rows.any { it.size < 2 } || rows.maxOf { it.size } < 3)) return null
+        // Two rows of cells are a 4-koma page only under a picture and all of a size; on their own
+        // they are as likely an ordinary page.
+        val twoRows = rows.maxOf { it.size } == 2 && besidePicture && cellsOfASize(columns)
+        if (strict && (columns.size != 2 || rows.any { it.size < 2 } || (rows.maxOf { it.size } < 3 && !twoRows))) return null
 
         val ordered = if (rightToLeft) columns.asReversed() else columns
         val result = ordered.flatMap { column ->
@@ -223,6 +245,17 @@ object PanelOrder {
     }
 
     private fun List<PanelRect>.width() = maxOf { it.right } - minOf { it.left }
+
+    /** True if every column of [columns] holds as many cells as the first and the cells are all of a size. */
+    private fun cellsOfASize(columns: List<List<PanelRect>>): Boolean {
+        val first = columns.first().first()
+        return columns.all { column ->
+            column.size == columns.first().size && column.all {
+                abs(it.width - first.width) <= SAME_SIZE_SHARE * first.width &&
+                    abs(it.height - first.height) <= SAME_SIZE_SHARE * first.height
+            }
+        }
+    }
 
     private fun overlap(a: PanelRect, b: PanelRect): Float {
         val byX = min(a.right, b.right) - max(a.left, b.left)
