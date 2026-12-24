@@ -21,10 +21,10 @@ The settings are in the reader's settings sheet, **Reading mode** tab, and in **
 | Panel-by-panel navigation | Zoom into each detected panel before turning the page |
 | Hide around the current panel | Fill everything outside the zoomed panel with the reader background |
 | Panel reading direction | Left to right, right to left, or the same as the page turns; it doesn't have to follow the reading mode |
-| 4-koma pages | Read pages of stacked cells down one column, then the next; on a page with an illustration over cells of a size, read the illustration, the right column, then the left one. Other pages are left as they are |
+| 4-koma pages | Read pages of stacked cells down one column, then the next; on a page with an illustration over cells of a size, read the illustration, the right column, then the left one; with the illustration under them, the columns first and the illustration last. Other pages are left as they are |
 | Step through wide strips in slices | Panels too wide or tall to be enlarged are shown in two or more parts |
 
-A small label shows how many panels the page has and which one you are on. Narrow columns beside 4-koma cells, usually the author's notes, are read after the cells. On a page printed as a grid of equal cells, a cell that a speech bubble or an effect blurred with its neighbour is put back on the grid, so that it is zoomed as one cell. Panels are detected on each page and followed when borders are cropped or when the enhanced image replaces the original.
+A small label shows how many panels the page has and which one you are on. Narrow columns beside 4-koma cells, usually the author's notes, are read after the cells. On a page printed as a grid of equal cells, a cell that a speech bubble or an effect blurred with its neighbour is put back on the grid, so that it is zoomed as one cell, and a cell that was joined to the picture under it is cut off at its frame line. A gutter that ends on the edge of the image, as on pages cropped to their frame lines, is found too. Panels are detected on each page and followed when borders are cropped or when the enhanced image replaces the original.
 
 Panel-by-panel reading exists in the classic paged viewers only. Leave **Use high quality renderer** off: that viewer has no panel navigation.
 

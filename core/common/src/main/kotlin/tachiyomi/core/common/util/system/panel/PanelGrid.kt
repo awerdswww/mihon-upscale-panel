@@ -13,8 +13,10 @@ import kotlin.math.min
  * picture printed above it, is found again from its neighbours: every region is snapped to the
  * slots it lies on, one covering several slots of a row is cut into them, an empty slot gets its
  * cell, and a picture with a row of cells hiding under it, which [profile] tells by the paper
- * gutters of the columns running up into it, is cut where that row begins. Cells that already
- * lie on the grid are left as they are.
+ * gutters of the columns running up into it, is cut where that row begins. A cell joined to the art
+ * under it by something crossing its frame is cut off at the frame line [profile] finds there, and
+ * the last cell of a strip printed beside an illustration at their gutter of paper.
+ * Cells that already lie on the grid are left as they are.
  */
 internal object PanelGrid {
 
@@ -62,6 +64,21 @@ internal object PanelGrid {
     /** Paper on at least this share of a gutter's rows marks a row of cells under a picture. */
     private const val MIN_PAPER_ROWS = 0.7f
 
+    /** ...and on this share of a strip's gutters the strip is a row of cells joined by a bubble over them. */
+    private const val MIN_JOINED_PAPER = 0.4f
+
+    /** The frame under a cell is looked for this share of the cell's height around the end of its row. */
+    private const val FRAME_SEARCH = 0.1f
+
+    /** ...and the frame a cell beside a picture's art begins with, this share of the cell's height from the picture's edge. */
+    private const val FRAME_REACH = 0.25f
+
+    /** A picture with a cell beside its art is at least this share of a cell tall. */
+    private const val MIN_BESIDE_HEIGHT = 0.75f
+
+    /** Paper on at least this share of a picture's rows in the gutter beside a column marks the column a cell cut off from art. */
+    private const val MIN_BESIDE_PAPER = 0.5f
+
     /** Ink across at least this share of the cells' width marks the frame line a row of cells begins with. */
     private const val MIN_FRAME_INK = 0.5f
 
@@ -104,15 +121,18 @@ internal object PanelGrid {
         val kept = ArrayList<PanelRect>()
         val joined = ArrayList<PanelRect>()
         val hiddenRows = ArrayList<Line>()
+        val sideCells = ArrayList<PanelRect>()
         for (picture in pictures) {
             // A strip across the page that is one row of the grid is a row of cells joined together
-            // where the gutters between the columns run through it as paper; else a panel of its own.
+            // where the gutters between the columns run through it as paper, a bubble drawn over part
+            // of them aside; else a panel of its own.
             val row = rows.firstOrNull {
                 abs(picture.top - it.start) <= cellHeight * SIZE_TOLERANCE && abs(picture.bottom - it.end) <= cellHeight * SIZE_TOLERANCE
             }
             if (row != null) {
-                val gutters = profile != null &&
-                    columns.zipWithNext().all { (left, right) -> isPaper(PanelRect(left.end, row.start, right.start, row.end), profile) }
+                val gutters = profile != null && columns.zipWithNext().all { (left, right) ->
+                    isPaper(PanelRect(left.end, row.start, right.start, row.end), profile, MIN_JOINED_PAPER)
+                }
                 if (gutters) joined += picture else kept += picture
                 continue
             }
@@ -142,6 +162,15 @@ internal object PanelGrid {
                 hiddenRows += if (above) anchor else anchor.flipped()
                 cuts++
             }
+            // What is left of the picture may be art with the last cell of a strip beside it.
+            var sides = 0
+            while (sides < MAX_PICTURE_CUTS) {
+                val part = rest ?: break
+                val found = cellBeside(part, columns, ink, cellWidth, cellHeight) ?: break
+                rest = found.first
+                sideCells += if (above) found.second else found.second.flipped()
+                sides++
+            }
             rest?.let { kept += if (above) it else it.flipped() }
         }
         if (hiddenRows.isNotEmpty()) {
@@ -158,6 +187,7 @@ internal object PanelGrid {
         val out = ArrayList<PanelRect>(panels.size + slots.size)
         out += loose
         out += kept
+        out += sideCells
         for (panel in cells + joined) {
             var covered = coveredBy(panel, slots)
             // A cell of the usual size is one cell, wherever the detector saw it.
@@ -165,11 +195,11 @@ internal object PanelGrid {
             if (covered.isEmpty()) out += panel else placed += panel to covered
         }
         var usualSlots = 0
-        for ((panel, covered) in placed) {
+        fun place(panel: PanelRect, covered: List<Int>, usualCell: Boolean) {
             val first = slots[covered.first()]
             when {
-                panel in usual -> {
-                    out += onItsSlot(slots[covered.first()], panel, columns, rows, cellWidth, cellHeight)
+                usualCell -> {
+                    out += onItsSlot(first, panel, columns, rows, cellWidth, cellHeight)
                     usualSlots++
                 }
                 // Joined to its neighbour by something drawn across the gutter: one cell per slot again.
@@ -177,8 +207,19 @@ internal object PanelGrid {
                     covered.forEach { out += cellOn(slots[it], panel, columns, rows, top, bottom, cellWidth, cellHeight, strict = true) }
                 // A cell the detector saw too large: its slot, keeping what reaches outside the page's cells.
                 covered.size == 1 -> out += cellOn(first, panel, columns, rows, top, bottom, cellWidth, cellHeight, strict = false)
-                // A cell spanning several slots: whole, as far as the slots go.
                 else -> {
+                    // Down one column: a cell with the art under it, joined by something crossing its frame.
+                    val under = if (covered.all { slots[it].column == first.column }) {
+                        underFrame(first, panel, profile, rows, cellHeight)
+                    } else {
+                        null
+                    }
+                    if (under != null) {
+                        out += cellOn(first, panel, columns, rows, top, bottom, cellWidth, cellHeight, strict = true)
+                        place(under, covered.filter { slots[it].row > first.row }, usualCell = false)
+                        return
+                    }
+                    // A cell spanning several slots: whole, as far as the slots go.
                     val last = slots[covered.last()]
                     out += PanelRect(
                         left = if (first.column == 0) min(first.rect.left, panel.left) else first.rect.left,
@@ -189,6 +230,7 @@ internal object PanelGrid {
                 }
             }
         }
+        for ((panel, covered) in placed) place(panel, covered, panel in usual)
         // Not such a page after all when fewer than half its slots hold a cell of the usual size.
         if (usualSlots < max(2, (slots.size * MIN_USUAL_SHARE).toInt())) return panels
         placed.forEach { (_, covered) -> covered.forEach { slots[it].used = true } }
@@ -302,9 +344,88 @@ internal object PanelGrid {
     }
 
     /** True if ink covers few enough rows of [region] for it to be the paper of a gutter. */
-    private fun isPaper(region: PanelRect, profile: Profile): Boolean {
+    private fun isPaper(region: PanelRect, profile: Profile, minPaper: Float = MIN_PAPER_ROWS): Boolean {
         val ink = profile(region, false)
-        return ink.size >= 2 && ink.count { it <= MAX_GUTTER_INK } >= ink.size * MIN_PAPER_ROWS
+        return ink.size >= 2 && ink.count { it <= MAX_GUTTER_INK } >= ink.size * minPaper
+    }
+
+    /**
+     * [panel] covers the slots of one column from [slot] on. When a frame line runs along the end of
+     * [slot]'s row over its width, [panel] is the cell of that row joined to the art under it by
+     * something crossing the frame: what lies under the frame line then, else nothing.
+     */
+    private fun underFrame(slot: Slot, panel: PanelRect, profile: Profile?, rows: List<Line>, cellHeight: Float): PanelRect? {
+        if (profile == null) return null
+        // Only a cell of that row begins where the row does: a panel reaching from above the grid is
+        // one of its own that happens to be as wide as the cells.
+        if (abs(panel.top - slot.rect.top) > cellHeight * SIZE_TOLERANCE) return null
+        val line = rows[slot.row].end
+        if (panel.bottom < line + cellHeight * SIZE_TOLERANCE) return null
+        val search = PanelRect(
+            left = max(panel.left, slot.rect.left),
+            top = line - cellHeight * FRAME_SEARCH,
+            right = min(panel.right, slot.rect.right),
+            bottom = min(line + cellHeight * FRAME_SEARCH, panel.bottom),
+        )
+        if (search.right <= search.left || search.bottom <= search.top || frameEnd(search, profile) == null) return null
+        return PanelRect(panel.left, line, panel.right, panel.bottom)
+    }
+
+    /**
+     * The cell the art of [picture] was printed beside, cut off from it by a gutter of paper: the
+     * art without the cell to the cell, or nothing. The picture is read with the edge next to the
+     * grid at its bottom. The art reaches out past the grid on one side and the cell keeps to the
+     * outer column on the other, beginning with a frame line within [FRAME_REACH] of a cell of that
+     * edge, past a gutter of paper; and paper shows beside it on half the rows of the picture. As
+     * the last cell of a strip printed beside the illustration that ends a page.
+     */
+    private fun cellBeside(
+        picture: PanelRect,
+        columns: List<Line>,
+        profile: Profile?,
+        cellWidth: Float,
+        cellHeight: Float,
+    ): Pair<PanelRect, PanelRect>? {
+        if (profile == null) return null
+        // A strip of lettering under the page is no picture with a cell in it.
+        if (picture.height < cellHeight * MIN_BESIDE_HEIGHT) return null
+        val reach = cellWidth * LINE_TOLERANCE
+        val first = columns.first()
+        val last = columns.last()
+        val column = when {
+            abs(picture.right - last.end) <= reach && picture.left < first.start - reach -> last
+            abs(picture.left - first.start) <= reach && picture.right > last.end + reach -> first
+            else -> return null
+        }
+        val gutter = if (column === last) {
+            PanelRect(columns[columns.lastIndex - 1].end, picture.top, last.start, picture.bottom)
+        } else {
+            PanelRect(first.end, picture.top, columns[1].start, picture.bottom)
+        }
+        if (!isPaper(gutter, profile, MIN_BESIDE_PAPER)) return null
+        val search = PanelRect(
+            left = max(column.start, picture.left),
+            top = max(picture.top, picture.bottom - cellHeight * FRAME_REACH),
+            right = min(column.end, picture.right),
+            bottom = picture.bottom,
+        )
+        if (search.right <= search.left || search.bottom <= search.top) return null
+        val ink = profile(search, false)
+        // From the edge next to the grid: the frame line of the row there when the picture keeps
+        // it, a gutter of paper, then the frame line the cell begins with.
+        var at = ink.lastIndex
+        while (at >= 0 && ink[at] >= MIN_FRAME_INK) at--
+        val paper = at
+        while (at >= 0 && ink[at] <= MAX_GUTTER_INK) at--
+        if (paper - at < 2 || at < 0 || ink[at] < MIN_FRAME_INK) return null
+        val cut = search.top + (at + 1) * search.height / ink.size
+        val cell = PanelRect(search.left, picture.top, search.right, cut)
+        val art = if (column === last) {
+            PanelRect(picture.left, picture.top, search.left, picture.bottom)
+        } else {
+            PanelRect(search.right, picture.top, picture.right, picture.bottom)
+        }
+        return art to cell
     }
 
     /** Where the frame line of [region], the strongest run of inked rows, ends, as `y` of the page. */

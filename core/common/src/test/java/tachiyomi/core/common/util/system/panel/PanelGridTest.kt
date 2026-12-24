@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 class PanelGridTest {
@@ -229,5 +230,107 @@ class PanelGridTest {
         val page = listOf(PanelRect(0.1f, 0.1f, 0.48f, 0.5f), PanelRect(0.52f, 0.1f, 0.9f, 0.5f))
 
         assertEquals(page, PanelGrid.fit(page, paper))
+    }
+
+    /** The ink of a page with paper on every other row of a gutter and a bubble on the rest. */
+    private val halfPaper: (PanelRect, Boolean) -> FloatArray = { _, _ -> FloatArray(16) { if (it % 2 == 0) 0f else 0.6f } }
+
+    @Test
+    fun `a strip the gutters of which are half paper is a row of joined cells`() {
+        val page = cells + listOf(joined, note)
+
+        assertSameRegions(cells + note + listOf(cell(1, 1), cell(0, 1)), PanelGrid.fit(page, halfPaper))
+    }
+
+    @Test
+    fun `a cell joined to the art under it by something crossing its frame is cut off at the frame line`() {
+        // Coordinates from a page where the bottom left cell runs down into the illustration under it.
+        val blob = PanelRect(0.103f, 0.502f, 0.527f, 1f)
+        val others = listOf(cell(1, 0), cell(0, 0), cell(1, 1), cell(0, 1), cell(1, 2), cell(1, 3))
+
+        assertSameRegions(
+            others + listOf(PanelRect(0.103f, 0.502f, 0.485f, 0.702f), PanelRect(0.103f, 0.717f, 0.485f, 1f)),
+            PanelGrid.fit(others + blob, artAbove(frame = 0.702f)),
+        )
+        // With no frame line to be found there, it is one cell over two slots and stays whole.
+        assertSameRegions(others + listOf(PanelRect(0.103f, 0.502f, 0.485f, 1f)), PanelGrid.fit(others + blob, paper))
+    }
+
+    @Test
+    fun `a panel reaching from above the grid is not cut at a row line`() {
+        // As wide as the cells and over their rows, but it begins at the top of the page, where no row does.
+        val tall = PanelRect(0.103f, 0f, 0.485f, 1f)
+        val others = listOf(cell(1, 0), cell(1, 1), cell(1, 2), cell(1, 3))
+
+        assertSameRegions(others + tall, PanelGrid.fit(others + tall, artAbove(frame = 0.278f)))
+    }
+
+    /**
+     * The ink of a page made of [patches], rectangles at a level of ink of their own, the rest being
+     * paper: over a region, by row or by column, the mean level of the part of the page it lies on.
+     */
+    private fun pageInk(vararg patches: Pair<PanelRect, Float>): (PanelRect, Boolean) -> FloatArray = { region, byColumn ->
+        val along = if (byColumn) region.width else region.height
+        val slices = max(2, (along * 1000f).roundToInt())
+        FloatArray(slices) { i ->
+            var sum = 0f
+            for (s in 0 until 16) {
+                val f = (s + 0.5f) / 16
+                val g = (i + 0.5f) / slices
+                val x = region.left + (if (byColumn) g else f) * region.width
+                val y = region.top + (if (byColumn) f else g) * region.height
+                sum += patches.filter { x >= it.first.left && x < it.first.right && y >= it.first.top && y < it.first.bottom }
+                    .maxOfOrNull { it.second } ?: 0f
+            }
+            sum / 16
+        }
+    }
+
+    private fun flip(r: PanelRect) = PanelRect(r.left, 1f - r.bottom, r.right, 1f - r.top)
+
+    @Test
+    fun `the last cell of a strip printed beside an illustration is cut off from it`() {
+        // Coordinates from a page whose lower half the detector saw as one region: a row of cells, then
+        // the illustration reaching the page's edge with the strip's last cell beside it.
+        fun on(x: ClosedFloatingPointRange<Float>, y: ClosedFloatingPointRange<Float>) = PanelRect(x.start, y.start, x.endInclusive, y.endInclusive)
+        val cells = listOf(
+            PanelRect(0.523f, 0.049f, 0.93f, 0.278f), PanelRect(0.108f, 0.08f, 0.485f, 0.278f),
+            PanelRect(0.523f, 0.293f, 0.899f, 0.49f), PanelRect(0.108f, 0.293f, 0.485f, 0.49f),
+        )
+        val lower = PanelRect(0f, 0.491f, 0.899f, 1f)
+        val patches = listOf(
+            on(0.108f..0.485f, 0.698f..0.702f) to 1f, on(0.523f..0.93f, 0.698f..0.702f) to 1f, // the frames the row of cells ends with
+            on(0.45f..0.55f, 0.695f..0.716f) to 1f, // a bubble over the gutter
+            on(0.523f..0.899f, 0.717f..0.722f) to 1f, // the frame the last cell begins with
+            on(0.487f..0.521f, 0.824f..0.871f) to 1f, // and its lettering, over the gutter too
+        )
+        val cut = listOf(
+            PanelRect(0.108f, 0.491f, 0.485f, 0.698f), PanelRect(0.523f, 0.491f, 0.9145f, 0.698f), // the row of cells
+            PanelRect(0f, 0.698f, 0.523f, 1f), PanelRect(0.523f, 0.717f, 0.899f, 1f), // the illustration, the cell
+        )
+
+        assertSameRegions(cells + cut, PanelGrid.fit(cells + lower, pageInk(*patches.toTypedArray())))
+        // The same page the other way up.
+        assertSameRegions(
+            (cells + cut).map(::flip),
+            PanelGrid.fit((cells + lower).map(::flip), pageInk(*patches.map { flip(it.first) to it.second }.toTypedArray())),
+        )
+        // A panel across the page that keeps to the grid is a panel: the row of cells comes out of it, the rest stays whole.
+        assertSameRegions(
+            cells + cut.take(2) + PanelRect(0.108f, 0.698f, 0.899f, 1f),
+            PanelGrid.fit(cells + PanelRect(0.108f, 0.491f, 0.899f, 1f), pageInk(*patches.toTypedArray())),
+        )
+    }
+
+    @Test
+    fun `a strip under a page of cells, from edge to edge, is left whole`() {
+        // The lettering across the foot of a page: level with the grid on one side and past it on the other.
+        fun on(x: ClosedFloatingPointRange<Float>, y: ClosedFloatingPointRange<Float>) = PanelRect(x.start, y.start, x.endInclusive, y.endInclusive)
+        val left = (0 until 4).map { PanelRect(0f, it * 0.232f, 0.428f, 0.217f + it * 0.232f) }
+        val right = (0 until 4).map { PanelRect(0.456f, it * 0.232f, 0.899f, 0.218f + it * 0.232f) }
+        val strip = PanelRect(0f, 0.986f, 1f, 1f)
+        val ink = pageInk(on(0f..1f, 0.986f..0.99f) to 1f, on(0f..0.428f, 0.995f..0.997f) to 1f)
+
+        assertSameRegions(left + right + strip, PanelGrid.fit(left + right + strip, ink))
     }
 }

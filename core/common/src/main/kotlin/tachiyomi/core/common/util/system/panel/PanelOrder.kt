@@ -16,11 +16,14 @@ object PanelOrder {
     /** Panels with less than this share of the block's median panel area are strays, not cells. */
     private const val STRAY_SHARE = 0.3f
 
+    /** A column is a piece beside the cells when it is narrower than this share of the widest one. */
+    private const val BESIDE_SHARE = 0.5f
+
     /** A row of panels covering at least this share of the block's width separates the blocks above and below it. */
     private const val DIVIDER_SHARE = 0.9f
 
-    /** Cells of a size differ by at most this share of the first one's width and height. */
-    private const val SAME_SIZE_SHARE = 0.1f
+    /** Cells of a size differ by at most this share of the median cell's width and height. */
+    private const val SAME_SIZE_SHARE = 0.15f
 
     /**
      * Sorts [panels] into reading order.
@@ -172,6 +175,7 @@ object PanelOrder {
      * caller falls back to the row-by-row rules. A cell is a row of a column; it is read with the
      * row-by-row rules of its own. Panels much smaller than the cells (a title, a page number) would
      * bridge the columns, so they are left out of the layout and read with the cell they lie closest to.
+     * So is a lone piece beside the cells, a figure of an illustration cut off by a gap in it.
      * [besidePicture] tells that a picture printed across the page lies above or below the block.
      */
     private fun sortStrips(
@@ -183,7 +187,19 @@ object PanelOrder {
     ): List<PanelRect>? {
         val strict = strips == StripMode.AUTO
         val areas = panels.map { it.width * it.height }.sorted()
-        val (strays, cells) = panels.partition { it.width * it.height < areas[areas.size / 2] * STRAY_SHARE }
+        val (small, body) = panels.partition { it.width * it.height < areas[areas.size / 2] * STRAY_SHARE }
+        if (body.size < 2) return null
+        // A lone panel much narrower than the widest column and shorter than half the block is a
+        // piece of art or lettering beside the cells. As a column of its own it would pass the
+        // block for no strip layout.
+        val laid = StripLayout.columns(body)
+        val widest = laid.maxOf { it.width() }
+        val tall = body.maxOf { it.bottom } - body.minOf { it.top }
+        val pieces = laid.filter {
+            it.size == 1 && it.width() < widest * BESIDE_SHARE && it.single().height < tall * BESIDE_SHARE
+        }.flatten()
+        val strays = small + pieces
+        val cells = body.filterNot { it in pieces }
         if (cells.size < 2) return null
         val block = PanelRect(
             left = cells.minOf { it.left },
@@ -225,19 +241,22 @@ object PanelOrder {
     }
 
     /**
-     * Groups consecutive rows of [panels] into blocks, each ending with a row that spans the block's
-     * width without a gutter of its own, such as a panel across the page or a row of touching panels.
-     * A row of separate panels across the page is the start of a layout, not the end of one.
+     * Groups consecutive rows of [panels] into blocks separated by rows that span the block's width
+     * without a gutter of its own, such as a panel across the page or a row of touching panels; such
+     * a row is a block of its own. A row of separate panels across the page separates nothing: it is
+     * the start of a layout, not the end of one.
      */
     private fun bands(rows: List<List<PanelRect>>, panels: List<PanelRect>): List<List<PanelRect>> {
         val fullWidth = (panels.maxOf { it.right } - panels.minOf { it.left }) * DIVIDER_SHARE
         val result = ArrayList<List<PanelRect>>()
         var band = ArrayList<PanelRect>()
         for (row in rows) {
-            band += row
             if (row.width() >= fullWidth && StripLayout.columns(row).size < 2) {
-                result += band
+                if (band.isNotEmpty()) result += band
+                result += row
                 band = ArrayList()
+            } else {
+                band += row
             }
         }
         if (band.isNotEmpty()) result += band
@@ -246,16 +265,23 @@ object PanelOrder {
 
     private fun List<PanelRect>.width() = maxOf { it.right } - minOf { it.left }
 
-    /** True if every column of [columns] holds as many cells as the first and the cells are all of a size. */
+    /**
+     * True if every column of [columns] holds as many cells as the first and the cells are all of a
+     * size: each within [SAME_SIZE_SHARE] of the median cell, the detector having lost part of a
+     * cell to a bubble or grown another by an effect.
+     */
     private fun cellsOfASize(columns: List<List<PanelRect>>): Boolean {
-        val first = columns.first().first()
+        val cells = columns.flatten()
+        val width = median(cells.map { it.width })
+        val height = median(cells.map { it.height })
         return columns.all { column ->
             column.size == columns.first().size && column.all {
-                abs(it.width - first.width) <= SAME_SIZE_SHARE * first.width &&
-                    abs(it.height - first.height) <= SAME_SIZE_SHARE * first.height
+                abs(it.width - width) <= SAME_SIZE_SHARE * width && abs(it.height - height) <= SAME_SIZE_SHARE * height
             }
         }
     }
+
+    private fun median(values: List<Float>): Float = values.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
 
     private fun overlap(a: PanelRect, b: PanelRect): Float {
         val byX = min(a.right, b.right) - max(a.left, b.left)

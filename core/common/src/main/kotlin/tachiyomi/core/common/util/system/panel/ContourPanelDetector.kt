@@ -45,7 +45,14 @@ class ContourPanelDetector : PanelDetector {
 
         val minArea = imageArea * MIN_COMPONENT_AREA_FRACTION
         val (large, small) = boxes.partition { it.area >= minArea }
-        val gutters = GutterFinder(labels, width, height, nextLabel = boxes.size + 1, minArea = minArea)
+        val gutters = GutterFinder(
+            labels,
+            width,
+            height,
+            nextLabel = boxes.size + 1,
+            minArea = minArea,
+            looseEnds = background >= LIGHT_PAPER && !inkIsOneNetwork(labels, width, height),
+        )
         val kept = ArrayList<Box>()
         large.forEach { gutters.split(it, kept) }
         kept.forEach {
@@ -167,7 +174,12 @@ class ContourPanelDetector : PanelDetector {
         height: Int,
         private var nextLabel: Int,
         private val minArea: Double,
+        // Whether a gutter may end in a slice of the page's outer frame line on the edge of the
+        // image (see [findGutter]): on white paper, where the panels are bodies of ink apart from
+        // each other. On dark paper, black lines inside the white panels would pass for gutters.
+        private val looseEnds: Boolean,
     ) {
+
         private val minSide = (minOf(width, height) * MIN_PANEL_SIDE_FRACTION).toInt()
 
         private val bandHalfWidth = maxOf(1, (minOf(width, height) * GUTTER_HALF_WIDTH_FRACTION).toInt())
@@ -182,9 +194,13 @@ class ContourPanelDetector : PanelDetector {
 
         /** Adds [box], or the panels it was cut into, to [out]. */
         fun split(box: Box, out: MutableList<Box>, depth: Int = 0) {
+            val relax = looseEnds
             val halves = if (depth < MAX_SPLIT_DEPTH && box.area >= 2 * minArea) {
                 // The gutter with the clearest frame lines wins, whichever way it runs.
-                listOfNotNull(findGutter(box, upright = true), findGutter(box, upright = false))
+                listOfNotNull(
+                    findGutter(box, upright = true, relax),
+                    findGutter(box, upright = false, relax),
+                )
                     .maxByOrNull { it.score }
                     ?.let { cut(box, it) }
             } else {
@@ -193,6 +209,11 @@ class ContourPanelDetector : PanelDetector {
             if (halves == null) {
                 out += box
             } else {
+                // What a gutter parted stays apart when boxes are merged: the gutter was verified,
+                // and a piece without its outer frame doesn't look like a panel.
+                val origin = if (box.cutFrom != 0) box.cutFrom else box.label
+                halves.first.cutFrom = origin
+                halves.second.cutFrom = origin
                 split(halves.first, out, depth + 1)
                 split(halves.second, out, depth + 1)
             }
@@ -206,7 +227,7 @@ class ContourPanelDetector : PanelDetector {
         /** A gutter line from [first] to [last] (positions across the box at its two ends). */
         private class Gutter(val first: Int, val last: Int, val upright: Boolean, val score: Double)
 
-        private fun findGutter(box: Box, upright: Boolean): Gutter? {
+        private fun findGutter(box: Box, upright: Boolean, relax: Boolean): Gutter? {
             val alongStart = if (upright) box.top else box.left
             val alongEnd = if (upright) box.bottom else box.right
             val acrossStart = (if (upright) box.left else box.top) + minSide
@@ -222,8 +243,16 @@ class ContourPanelDetector : PanelDetector {
             val slantStep = maxOf(2, 2 * maxSlant / MAX_GUTTER_SLANTS)
 
             var best: Gutter? = null
+            // The best line that runs out into the paper only past a slice of the page's outer frame
+            // (see [endsOf]). It is taken only when no line ends in the paper outright: the two lie
+            // a few pixels apart in one gutter, and the second cut of a box goes wrong when the first
+            // ran along the frame line instead of the middle of the gutter.
+            var pastSlice: Gutter? = null
 
-            fun consider(first: Int, last: Int) {
+            fun consider(first: Int, last: Int, ends: Int) {
+                // A line that stops at ink is a light band inside one panel: tested on real pages,
+                // such bands next to window frames, hair or shelf boards look exactly like gutters.
+                if (ends == CLOSED) return
                 // The costly part is reading whole lines, so first glance for a frame on each side.
                 if (!glimpsesFrameLine(first, last, -1, alongStart, length, upright)) return
                 if (!glimpsesFrameLine(first, last, 1, alongStart, length, upright)) return
@@ -249,28 +278,46 @@ class ContourPanelDetector : PanelDetector {
                 if (after < minFrameInk) return
                 // Solid frame lines on both sides and little crossing the paper between them.
                 val score = (before + after - blocked).toDouble() / samples
-                if (score > (best?.score ?: 0.0)) best = Gutter(first, last, upright, score)
+                if (ends == OPEN_PAST_SLICE) {
+                    if (score > (pastSlice?.score ?: 0.0)) pastSlice = Gutter(first, last, upright, score)
+                } else if (score > (best?.score ?: 0.0)) {
+                    best = Gutter(first, last, upright, score)
+                }
+            }
+
+            val imageEnd = if (upright) labels.size / width - 1 else width - 1
+            val maxSliceSlant = (length * MAX_SLICE_SLANT).toInt()
+            val longLine = (if (upright) labels.size / width else width) * MIN_LEANED_GUTTER_SHARE
+
+            // A gutter usually runs out into the paper around the panels at both ends. A page cropped
+            // to its outer frame lines leaves a slice of them on the last pixel columns of the image;
+            // on white paper the look starts past it, for lines that run true.
+            fun endsOf(first: Int, last: Int): Int {
+                val runsTrue = abs(last - first) <= maxSliceSlant
+                val start = opensInto(first, alongStart, 1, relax && alongStart == 0 && runsTrue, upright)
+                val end = opensInto(last, alongEnd, -1, relax && alongEnd == imageEnd && runsTrue, upright)
+                return if (start == CLOSED || end == CLOSED) CLOSED else maxOf(start, end)
             }
 
             for (first in acrossStart..acrossEnd step positionStep) {
                 if (budget <= 0) break
-                val opensAtStart = !inked(first, alongStart, upright) && !inked(first, alongStart + 1, upright)
                 for (slant in -maxSlant..maxSlant step slantStep) {
                     val last = first + slant
                     if (last < acrossStart || last > acrossEnd) continue
-                    // A gutter runs out into the paper around the panels at both ends. A line that
-                    // stops at a frame is a light band inside one panel. Checked first: it is cheap
-                    // and rules out most lines.
-                    val opensAtEnd = !inked(last, alongEnd, upright) && !inked(last, alongEnd - 1, upright)
-                    if (!opensAtStart || !opensAtEnd) continue
+                    val ends = endsOf(first, last)
                     if (slantStep <= 2) {
-                        consider(first, last)
+                        consider(first, last, ends)
                         continue
                     }
                     // Leans are tried in coarse steps on long lines, but a frame line only shows up
                     // when the lean is exact. Where a coarse line is paper with ink close by on both
                     // sides, lean it to run parallel to that ink and look again.
                     if (inkAlong(first, last, 0, alongStart, length, stride, upright, maxBlocked) > maxBlocked) continue
+                    // A line whose coarse ends were closed has a second chance with its exact lean:
+                    // the coarse step may have put an end a few pixels off the gutter's mouth. Only
+                    // on paper the ends are judged loosely on, and for long lines: on a short one,
+                    // paper, frames and open ends are met by accident.
+                    if (ends == CLOSED && (!relax || length < longLine)) continue
                     val reach = maxFrameLineDistance + slantStep / 2
                     if (!hasInkBeside(first, last, -1, reach, alongStart, length, upright)) continue
                     if (!hasInkBeside(first, last, 1, reach, alongStart, length, upright)) continue
@@ -286,11 +333,33 @@ class ContourPanelDetector : PanelDetector {
                             continue
                         }
                         tried = exact
-                        consider(first, exact)
+                        // Only a verdict that rested on a slice of the outer frame, or on nothing, is
+                        // the leaned line's to clear for itself: an end open into the paper is open
+                        // wherever the line leans a few pixels.
+                        consider(first, exact, if (ends == OPEN) ends else endsOf(first, exact))
                     }
                 }
             }
-            return best
+            return best ?: pastSlice
+        }
+
+        /**
+         * How the line at [across] ends at [along], looking further in: [CLOSED] where ink lies
+         * there; [OPEN] where that pixel and the next one are paper; [OPEN_PAST_SLICE] where they
+         * are paper once [IMAGE_EDGE_SLICE] pixels of ink at most were passed ([pastSlice]).
+         */
+        private fun opensInto(across: Int, along: Int, inward: Int, pastSlice: Boolean, upright: Boolean): Int {
+            var step = 0
+            if (pastSlice) {
+                while (step < IMAGE_EDGE_SLICE && inked(across, along + inward * step, upright)) step++
+            }
+            val inked = inked(across, along + inward * step, upright) ||
+                inked(across, along + inward * (step + 1), upright)
+            return when {
+                inked -> CLOSED
+                step > 0 -> OPEN_PAST_SLICE
+                else -> OPEN
+            }
         }
 
         /** True if some line within reach on one [side] is inked at half or more of a few points. */
@@ -632,6 +701,86 @@ class ContourPanelDetector : PanelDetector {
         return result
     }
 
+    /**
+     * True if the ink, eroded past its frame lines and strokes, is one network spanning the page:
+     * no other sizeable part of it lies outside the box of the largest part. That is the paper of a
+     * page of panels taken the wrong way round (a black page against white), or a full-bleed
+     * drawing. Panels drawn on paper erode into separate bodies with the blank between them.
+     */
+    private fun inkIsOneNetwork(labels: IntArray, width: Int, height: Int): Boolean {
+        val radius = maxOf(1, (minOf(width, height) * NETWORK_EROSION_FRACTION).toInt())
+        val reach = 2 * radius + 1
+        // Erosion in two runs: a pixel stays when its row of [reach] pixels is all ink, then its column.
+        val lines = ByteArray(labels.size)
+        for (y in 0 until height) {
+            val base = y * width
+            var inked = 0
+            for (x in 0 until width) {
+                if (labels[base + x] != 0) inked++
+                val gone = x - reach
+                if (gone >= 0 && labels[base + gone] != 0) inked--
+                if (x >= reach - 1 && inked == reach) lines[base + x - radius] = 1
+            }
+        }
+        val core = ByteArray(labels.size)
+        val full = IntArray(width)
+        for (y in 0 until height) {
+            val base = y * width
+            val gone = (y - reach) * width
+            for (x in 0 until width) {
+                full[x] += lines[base + x]
+                if (y >= reach) full[x] -= lines[gone + x]
+                if (y >= reach - 1 && full[x] == reach) core[(y - radius) * width + x] = 1
+            }
+        }
+
+        // The bodies left: their pixel count and box. Explicit stack, no recursion.
+        val stack = IntArray(labels.size)
+        val bodies = ArrayList<IntArray>()
+        for (start in core.indices) {
+            if (core[start] == 0.toByte()) continue
+            var pixels = 0
+            var left = width
+            var top = height
+            var right = -1
+            var bottom = -1
+            var sp = 0
+            stack[sp++] = start
+            core[start] = 0
+            while (sp > 0) {
+                val p = stack[--sp]
+                val x = p % width
+                val y = p / width
+                pixels++
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                if (y > bottom) bottom = y
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= height) continue
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= width) continue
+                        val q = ny * width + nx
+                        if (core[q] != 0.toByte()) {
+                            core[q] = 0
+                            stack[sp++] = q
+                        }
+                    }
+                }
+            }
+            bodies += intArrayOf(pixels, left, top, right, bottom)
+        }
+        val big = bodies.maxByOrNull { it[0] } ?: return false
+        val boxArea = (big[3] - big[1] + 1).toDouble() * (big[4] - big[2] + 1)
+        if (boxArea < labels.size * NETWORK_BOX_FRACTION) return false
+        val minBody = labels.size * MIN_COMPONENT_AREA_FRACTION
+        return bodies.none {
+            it !== big && it[0] >= minBody && (it[3] < big[1] || it[1] > big[3] || it[4] < big[2] || it[2] > big[4])
+        }
+    }
+
     private fun mergeToFixedPoint(boxes: MutableList<Box>, maxGap: Double) {
         var changed = true
         while (changed) {
@@ -640,7 +789,9 @@ class ContourPanelDetector : PanelDetector {
             while (i < boxes.size) {
                 var j = i + 1
                 while (j < boxes.size) {
-                    if (boxes[i].isNear(boxes[j], maxGap) && !areSeparatePanels(boxes[i], boxes[j])) {
+                    if (boxes[i].isNear(boxes[j], maxGap) && !cutApart(boxes[i], boxes[j]) &&
+                        !areSeparatePanels(boxes[i], boxes[j])
+                    ) {
                         boxes[i].absorb(boxes.removeAt(j))
                         changed = true
                     } else {
@@ -651,6 +802,14 @@ class ContourPanelDetector : PanelDetector {
             }
         }
     }
+
+    /**
+     * True if [a] and [b] are pieces of one component that a gutter cut apart, each lying outside
+     * the other. A line that ran slanted through one panel leaves a piece inside the rest, and
+     * those are one panel again unless they pass for two.
+     */
+    private fun cutApart(a: Box, b: Box): Boolean =
+        a.cutFrom != 0 && a.cutFrom == b.cutFrom && a.intersectionArea(b) <= minOf(a.area, b.area) * MAX_PANEL_BOX_OVERLAP
 
     /**
      * True if [a] and [b] are two panels with a slanted gutter between them: their bounding boxes
@@ -726,6 +885,9 @@ class ContourPanelDetector : PanelDetector {
     /** Pixel bounding box, all edges inclusive. */
     private class Box(var left: Int, var top: Int, var right: Int, var bottom: Int, val label: Int = 0) {
         val area: Double get() = (right - left + 1).toDouble() * (bottom - top + 1)
+
+        /** The label of the component a gutter cut this box out of; 0 if none did. */
+        var cutFrom = 0
 
         /** Shape of the component inside the box. Only set on panel candidates. */
         var outline: Outline? = null
@@ -880,6 +1042,32 @@ class ContourPanelDetector : PanelDetector {
 
         // At most about this many leans are tried per gutter position.
         private const val MAX_GUTTER_SLANTS = 24
+
+        // Against paper at least this light, and where the ink is not one network (see
+        // [inkIsOneNetwork]), a gutter may end in a slice of the page's outer frame line left on the
+        // last pixel columns of a cropped page: it looks past at most [IMAGE_EDGE_SLICE] pixels of
+        // ink there, and only for a line leaning no more than [MAX_SLICE_SLANT] (see
+        // [GutterFinder.split]).
+        private const val LIGHT_PAPER = 200
+        private const val IMAGE_EDGE_SLICE = 2
+        private const val MAX_SLICE_SLANT = 0.03
+
+        // The ink is eroded by this fraction of the image's shorter side (one pixel at least) to
+        // tell panels from a network around the blank (see [inkIsOneNetwork])...
+        private const val NETWORK_EROSION_FRACTION = 0.0035
+
+        // ...which it is when the box of the largest part left covers at least this fraction of the
+        // image and no other part of at least [MIN_COMPONENT_AREA_FRACTION] lies outside that box.
+        private const val NETWORK_BOX_FRACTION = 0.8
+
+        // A line whose coarse ends were closed is leaned into its exact slope for a second look only
+        // when it is at least this fraction of the image's longer side.
+        private const val MIN_LEANED_GUTTER_SHARE = 0.4
+
+        // How the ends of a gutter line were judged.
+        private const val CLOSED = 0
+        private const val OPEN = 1
+        private const val OPEN_PAST_SLICE = 2
 
         // A frame line next to a gutter is inked on at least this fraction of its length...
         private const val MIN_FRAME_LINE_INK = 0.6

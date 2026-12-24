@@ -317,6 +317,76 @@ class PanelOrderTest {
     }
 
     @Test
+    fun `an illustration over two rows of cells of about a size comes first, then the right column, then the left`() {
+        // A page of the same kind, an effect having made the top left cell taller and a bubble the top right one lower.
+        val illustration = PanelRect(0f, 0f, 1f, 0.4f)
+        val topLeft = PanelRect(0.08f, 0.45f, 0.471f, 0.69f)
+        val bottomLeft = PanelRect(0.08f, 0.70f, 0.48f, 0.91f)
+        val topRight = PanelRect(0.52f, 0.45f, 0.938f, 0.65f)
+        val bottomRight = PanelRect(0.52f, 0.70f, 0.92f, 0.91f)
+
+        assertEquals(
+            listOf(illustration, topRight, bottomRight, topLeft, bottomLeft),
+            PanelOrder.sort(listOf(topRight, bottomLeft, bottomRight, topLeft, illustration), rightToLeft = true, strips = StripMode.AUTO),
+        )
+    }
+
+    @Test
+    fun `an illustration under two rows of cells of a size comes last, after the cells down their columns`() {
+        val right = listOf(PanelRect(0.52f, 0.02f, 0.92f, 0.25f), PanelRect(0.52f, 0.27f, 0.92f, 0.5f))
+        val left = listOf(PanelRect(0.08f, 0.02f, 0.48f, 0.25f), PanelRect(0.08f, 0.27f, 0.48f, 0.5f))
+        val illustration = PanelRect(0f, 0.55f, 1f, 0.98f)
+
+        for (strips in listOf(StripMode.AUTO, StripMode.ALWAYS)) {
+            assertEquals(right + left + illustration, PanelOrder.sort(left + illustration + right, rightToLeft = true, strips = strips))
+        }
+        // Row by row without strips.
+        assertEquals(
+            listOf(right[0], left[0], right[1], left[1], illustration),
+            PanelOrder.sort(left + illustration + right, rightToLeft = true),
+        )
+    }
+
+    @Test
+    fun `a piece of art beside the cells is read with the cell it lies on, not as a column`() {
+        // Coordinates from a page whose bottom left cell is an illustration a gap in it cuts a figure off of.
+        val right = listOf(
+            PanelRect(0.52f, 0.08f, 0.90f, 0.28f), PanelRect(0.52f, 0.29f, 0.90f, 0.49f),
+            PanelRect(0.52f, 0.50f, 0.90f, 0.71f), PanelRect(0.52f, 0.71f, 0.90f, 0.92f),
+        )
+        val left = listOf(PanelRect(0.11f, 0.06f, 0.49f, 0.28f), PanelRect(0.11f, 0.29f, 0.49f, 0.49f), PanelRect(0.10f, 0.50f, 0.49f, 0.71f))
+        val illustration = PanelRect(0.103f, 0.71f, 0.49f, 1f)
+        val figure = PanelRect(0f, 0.725f, 0.112f, 1f)
+        val page = right + left + listOf(illustration, figure)
+
+        for (strips in listOf(StripMode.AUTO, StripMode.ALWAYS)) {
+            assertEquals(right + left + listOf(hull(illustration, figure)), PanelOrder.sort(page, rightToLeft = true, strips = strips))
+        }
+        // Row by row, the figure goes with the last row.
+        assertEquals(
+            listOf(right[0], left[0], right[1], left[1], right[2], left[2], right[3], illustration, figure),
+            PanelOrder.sort(page, rightToLeft = true),
+        )
+    }
+
+    @Test
+    fun `a tall panel beside the cells is a column of its own`() {
+        val cells = (0 until 4).flatMap { row ->
+            listOf(
+                PanelRect(0.3f, 0.02f + row * 0.24f, 0.6f, 0.24f + row * 0.24f),
+                PanelRect(0.65f, 0.02f + row * 0.24f, 0.95f, 0.24f + row * 0.24f),
+            )
+        }
+        val tallPanel = PanelRect(0.05f, 0.02f, 0.2f, 0.98f)
+        val right = cells.filter { it.left > 0.5f }
+        val left = cells.filter { it.left < 0.5f }
+
+        for (strips in listOf(StripMode.AUTO, StripMode.ALWAYS)) {
+            assertEquals(right + left + tallPanel, PanelOrder.sort(cells + tallPanel, rightToLeft = true, strips = strips))
+        }
+    }
+
+    @Test
     fun `a page with a full-width panel keeps its row-by-row order in every mode`() {
         // Two panels, a strip across the page, then three panels.
         val top = PanelRect(0.5f, 0.02f, 0.98f, 0.25f)
